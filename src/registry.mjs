@@ -119,7 +119,7 @@ for (const from of ['mp4', 'mov', 'webm']) {
 add({ slug: 'video-compress', kind: 'vidcompress', inputs: VIDEO_IN, output: 'mp4', group: '영상',
   title: '동영상 용량 줄이기', verb: '줄이기', label: '영상', chip: '용량 줄이기' });
 add({ slug: 'video-trim', kind: 'trim', inputs: VIDEO_IN, output: 'mp4', group: '영상',
-  title: '동영상 자르기', verb: '자르기', label: '영상', chip: '자르기' });
+  title: '동영상 컷 편집', verb: '컷 편집', label: '영상', chip: '컷 편집', goLabel: '컷 편집하기' });
 add({ slug: 'video-mute', kind: 'vidmute', inputs: VIDEO_IN, output: 'mp4', group: '영상',
   title: '동영상 소리 없애기', verb: '소리 없애기', label: '영상', chip: '소리 없애기' });
 
@@ -160,6 +160,8 @@ export const conversions = list.map((e) => {
     fromName,
     toName,
     title,
+    // "모든 기능 모아보기"용 짧은 이름: 형식 변환은 "HEIC → JPG", 나머지 도구는 원래 이름
+    short: e.title || `${fromName} → ${toName}`,
     h1,
     description: `${title} - 설치·가입 없이 브라우저에서 바로, 횟수 제한 없이 무료로. 파일이 서버로 업로드되지 않아 안전합니다.`,
   };

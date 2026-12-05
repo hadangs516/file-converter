@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { conversions, roEuro } from './src/registry.mjs';
+import { conversions, roEuro, NAMES } from './src/registry.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DIST = process.env.DIST_DIR ? path.resolve(process.env.DIST_DIR) : path.join(ROOT, 'dist');
@@ -51,13 +51,17 @@ for (const dir of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
 }
 
 // ── 우리 코드 복사
-for (const f of ['engine.js', 'ui.js', 'pdfgrid.js']) w(`js/${f}`, fs.readFileSync(path.join(ROOT, 'src', f)));
+for (const f of ['engine.js', 'ui.js', 'pdfgrid.js', 'caps.js', 'feedback.js']) w(`js/${f}`, fs.readFileSync(path.join(ROOT, 'src', f)));
 w('css/style.css', fs.readFileSync(path.join(ROOT, 'src/style.css')));
-w('js/registry.js', `export const conversions = ${JSON.stringify(conversions)};\n`);
+w('js/registry.js', `export const conversions = ${JSON.stringify(conversions)};\nexport const NAMES = ${JSON.stringify(NAMES)};\n`);
 
 // ── HTML 조각
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const SITE = esc(cfg.siteName);
+// 의견 보내기 접수 주소 (Google Apps Script 웹 앱 등). 비어 있으면 폼은 보이지만 "아직 연결 안 됨"으로 안내하고 접수됐다고 하지 않는다
+const FEEDBACK = String(cfg.feedbackEndpoint || '').trim();
+if (FEEDBACK && !/^https:\/\//.test(FEEDBACK)) { console.error('⚠ feedbackEndpoint 는 https:// 로 시작해야 해요.'); process.exit(1); }
+const fbScript = (p) => `<script type="module" src="${p}js/feedback.js"></script>`;
 const groups = ['이미지', 'PDF', '오디오', '영상', '문서', '텍스트'];
 
 function head({ title, desc, url, p, extra = '' }) {
@@ -83,7 +87,7 @@ function head({ title, desc, url, p, extra = '' }) {
 <meta name="twitter:card" content="summary_large_image">
 <meta name="robots" content="${DRAFT ? 'noindex,nofollow' : 'index,follow,max-image-preview:large'}">
 <meta name="theme-color" content="#2563eb">
-${verify}<link rel="icon" href="${p}favicon.svg" type="image/svg+xml">
+${verify}${FEEDBACK ? `<meta name="fc-feedback" content="${esc(FEEDBACK)}">\n` : ''}<link rel="icon" href="${p}favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="${p}css/style.css">
 ${DRAFT_HEAD}${extra}<script>if(location.protocol==='file:')addEventListener('DOMContentLoaded',function(){var m=document.getElementById('msg');if(m){m.className='msg err';m.textContent='이 파일은 웹 서버로 열어야 동작해요. 폴더의 미리보기 실행.bat 을 더블클릭하세요.';}});</script>
 </head>`;
@@ -118,14 +122,31 @@ const dropzone = (accept, multi) => `<div id="dropzone" tabindex="0" role="butto
 <span class="pick">파일 선택</span>
 <ul class="files" id="files"></ul>
 </div>
-<input type="file" id="file" hidden ${multi ? 'multiple' : ''} ${accept ? `accept="${accept}"` : ''}>`;
+<input type="file" id="file" hidden ${multi ? 'multiple' : ''} ${accept ? `accept="${accept}"` : ''}>
+${privacyLine}`;
+const privacyLine = '<p class="privacy">파일은 서버로 올라가지 않고 이 브라우저 안에서 변환돼요. 오른쪽 아래 ✉ 의견 보내기는 적은 글만 따로 전송돼요.</p>';
 
 const toolTail = `<div id="targets"></div>
 <div id="opts"></div>
 <button id="go" type="button" disabled>변환하기</button>
-<div id="barwrap" hidden><div id="bar"></div></div>
 <p class="msg" id="msg" role="status" aria-live="polite"></p>
 <ul class="results" id="results"></ul>`;
+// 변환·ZIP 만들기·저장 이름 확인을 한 창에서. 광고 자리는 맨 아래에 두고, 광고가 없어도 그대로 동작한다.
+const jobDialog = () => `<dialog id="job" class="modal" aria-labelledby="jobTitle">
+<div class="mbody">
+<h2 id="jobTitle">변환 중</h2>
+<div id="jobWork">
+<p id="jobMsg" class="jobmsg" role="status" aria-live="polite"></p>
+<div id="jobBar" class="jobbar indet" role="progressbar" aria-label="진행률" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+<p class="jobwarn">화면을 끄거나 다른 앱으로 이동하면 작업이 멈출 수 있어요.</p>
+<div id="jobAsk" class="jobask" hidden><p>작업을 취소할까요? 지금까지 만든 결과는 버리고, 올린 파일·옵션·순서는 그대로 남아요.</p>
+<div class="mbtns"><button type="button" id="jobKeep" class="mb2">계속 진행</button><button type="button" id="jobStop" class="mb1 danger">작업 취소</button></div></div>
+<button type="button" id="jobCancel" class="mb2 jobcancel">취소</button>
+</div>
+<div id="jobSave" hidden></div>
+</div>
+${DRAFT ? `<div class="jobad">${adSlot('banner', 'mini')}</div>` : '<div class="jobad" data-ad-slot="job"></div>'}
+</dialog>`;
 
 // ── 변환별 페이지
 const FAQ_COMMON = [
@@ -144,7 +165,8 @@ const FAQ_KIND = {
   pdfnum: [['어떤 글자로 들어가나요?', '숫자(1, 2, 3...)만 넣기 때문에 글꼴 문제 없이 모든 PDF에 깔끔하게 들어갑니다.']],
   pdfmark: [['워터마크를 나중에 지울 수 있나요?', '결과 PDF에는 워터마크가 이미지로 들어가므로 쉽게 지울 수 없습니다. 원본은 따로 보관해 두세요.']],
   vidcompress: [['어떤 용도를 고르면 되나요?', '카톡·메신저로 보낼 때는 "카톡·메신저용", 화질을 최대한 지키고 싶다면 "화질 우선", 용량이 가장 중요하면 "최대한 작게"를 고르세요.']],
-  trim: [['정확한 시점에서 잘리지 않아요.', '기본 방식은 다시 인코딩하지 않아 빠른 대신 앞뒤로 1~2초 차이가 날 수 있습니다. 정확하게 자르려면 "정확하게 자르기"를 켜세요. 시간이 더 걸립니다.']],
+  trim: [['여러 부분을 골라 이어 붙일 수 있나요?', '네. "+ 구간 추가"로 남길 부분을 여러 개 고르면 목록 위에서부터 순서대로 이어 붙입니다. ▲▼로 순서를 바꾸고 ✕로 뺄 수 있어서, 영상 뒷부분을 앞으로 가져오는 것도 됩니다.'],
+    ['정확한 시점에서 잘리지 않아요.', '구간이 하나일 때 기본 방식은 다시 인코딩하지 않아 빠른 대신 앞뒤로 1~2초 차이가 날 수 있습니다. 정확하게 자르려면 "정확하게 자르기"를 켜세요. 구간이 2개 이상이면 항상 정확하게 자릅니다.']],
   vidmute: [['화질이 떨어지나요?', '아니요. 영상 부분은 다시 만들지 않고 소리만 빼기 때문에 화질 변화 없이 금방 끝납니다.']],
   encoding: [['한글이 깨져 보이는 이유가 뭔가요?', '파일이 EUC-KR(CP949) 같은 옛 방식으로 저장되었는데 UTF-8로 읽으면 글자가 깨집니다. 올리면 자동으로 알아내 UTF-8로 다시 저장합니다. CSV는 엑셀에서 바로 열리도록 처리합니다.']],
   hwpx: [['HWP 파일은 안 되나요?', '구버전 HWP는 아직 지원하지 않습니다. 한글에서 HWPX로 저장한 뒤 올려 주세요.']],
@@ -261,13 +283,14 @@ ${draftBar()}
 ${header(p, true)}
 ${adSlot('side', 'l')}${adSlot('side', 'r')}
 <main class="wrap">
-${adSlot('banner')}
 <h1>${esc(c.h1)}</h1>
 <p class="sub">${esc(sub)}</p>
 <div class="card">
-${isText ? `<textarea id="textbox" placeholder="여기에 텍스트를 붙여넣으세요" aria-label="텍스트 입력"></textarea><div id="dropzone" hidden><ul class="files" id="files"></ul></div><input type="file" id="file" hidden>` : dropzone('', c.multi)}
+${isText ? `<textarea id="textbox" placeholder="여기에 텍스트를 붙여넣으세요" aria-label="텍스트 입력"></textarea><div id="dropzone" hidden><ul class="files" id="files"></ul></div><input type="file" id="file" hidden>${privacyLine}` : dropzone('', c.multi)}
 ${toolTail.replace('<div id="targets"></div>', '<div id="targets" hidden></div>')}
 </div>
+${jobDialog()}
+${adSlot('banner')}
 ${adSlot('video')}
 <noscript><p class="msg err">이 도구는 자바스크립트가 켜져 있어야 사용할 수 있어요.</p></noscript>
 <section class="info">
@@ -288,6 +311,7 @@ ${rel.map(([h, l]) => `<section class="info"><h2>${esc(h)}</h2>
 </main>
 ${footer(p)}
 <script type="module" src="${p}js/ui.js"></script>
+${fbScript(p)}
 </body>
 </html>`;
   return head({ title: `${c.title} - 무료 온라인 | ${cfg.siteName}`, desc: descFor(c), url, p, extra: ld }) + '\n' + body;
@@ -303,7 +327,13 @@ for (const c of conversions) w(`${c.slug}/index.html`, toolPage(c));
   const ld = `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebSite', name: cfg.siteName, url, inLanguage: 'ko' })}</script>\n`;
   const all = groups.map((g) => {
     const l = conversions.filter((c) => c.group === g);
-    return l.length ? `<h3 class="gt">${g}</h3><div class="grid">${links(l, p)}</div>` : '';
+    return l.length ? `<h3 class="gt">${g}</h3><div class="grid">${l.map((c) => `<a href="${p}${c.slug}/" title="${esc(c.title)}">${esc(c.short)}</a>`).join('\n')}</div>` : '';
+  }).join('\n');
+  // 부가 기능: 형식 선택만으로는 찾기 어려운 도구 (src/caps.js 의 extraTools 와 같은 기준)
+  const FORMAT_KINDS = new Set(['image', 'imgpdf', 'pdfimg', 'pdftext', 'ico', 'audio', 'vidaudio', 'video', 'vidgif', 'data', 'docx', 'hwpx', 'text']);
+  const extras = groups.map((g) => {
+    const l = conversions.filter((c) => c.group === g && !FORMAT_KINDS.has(c.kind) && !c.targetKB);
+    return l.length ? `<div class="xgrp"><h3 class="gt">${g}</h3><div class="grid">${l.map((c) => `<a href="${p}${c.slug}/">${esc(c.chip || c.title)}</a>`).join('')}</div></div>` : '';
   }).join('\n');
   const html = head({ title: `무료 파일 변환기 - 이미지·PDF·동영상·오디오 변환 | ${cfg.siteName}`, desc, url, p, extra: ld }) + `
 <body data-slug="main">
@@ -311,25 +341,41 @@ ${draftBar()}
 ${header(p, false)}
 ${adSlot('side', 'l')}${adSlot('side', 'r')}
 <main class="wrap">
-${adSlot('banner')}
 <h1>무료 파일 변환기</h1>
 <p class="sub">파일을 올리고 바꿀 형식만 고르세요. 설치·가입 없이 무료.</p>
-${draftBox('지금은 임시 주소(GitHub Pages)에서 보는 초안이에요. 도메인을 연결하면 주소가 바뀌고, 그때까지는 검색에 나오지 않게 막아 두었어요(noindex).')}
 <div class="card">
 ${dropzone('', true)}
 <details class="paste"><summary>텍스트를 붙여넣어 PDF·이미지로 만들기</summary>
 <textarea id="textbox" placeholder="여기에 텍스트를 붙여넣으세요" aria-label="텍스트 입력"></textarea></details>
 ${toolTail}
 </div>
+${jobDialog()}
+<section class="card pairpick" id="pairpick" aria-labelledby="ppH">
+<h2 id="ppH">파일 없이 형식부터 고르기</h2>
+<div class="pprow">
+<div class="ppslot"><span class="pplbl" aria-hidden="true">변환 전</span><span class="ppbox"><button type="button" class="ppbtn" id="ppFrom" aria-haspopup="dialog">형식 선택</button><button type="button" class="ppx" id="ppFromX" aria-label="변환 전 형식 지우기" hidden>×</button></span></div>
+<span class="pparr" aria-hidden="true">→</span>
+<div class="ppslot"><span class="pplbl" aria-hidden="true">변환 후</span><span class="ppbox"><button type="button" class="ppbtn" id="ppTo" aria-haspopup="dialog">형식 선택</button><button type="button" class="ppx" id="ppToX" aria-label="변환 후 형식 지우기" hidden>×</button></span></div>
+</div>
+<p class="ppmsg" id="ppMsg" role="status" aria-live="polite"></p>
+<div class="ppacts"><button type="button" id="ppGo" class="ppgo" disabled>이 형식으로 변환하기</button><button type="button" id="ppReset" class="linkbtn" hidden>전체 초기화</button></div>
+</section>
+<section class="info extras" aria-labelledby="xH"><h2 id="xH">부가 기능</h2>
+<p class="ohint">용량 줄이기·크기 조절·이어붙이기·PDF 합치기/쪽 편집·자르기·한글 깨짐 고치기처럼 형식만 골라서는 찾기 어려운 도구예요.</p>
+${extras}
+</section>
+${adSlot('banner')}
+${draftBox('지금은 임시 주소(GitHub Pages)에서 보는 초안이에요. 도메인을 연결하면 주소가 바뀌고, 그때까지는 검색에 나오지 않게 막아 두었어요(noindex).')}
 ${adSlot('video')}
 <noscript><p class="msg err">이 도구는 자바스크립트가 켜져 있어야 사용할 수 있어요.</p></noscript>
 ${adSlot('native')}
-<section class="info"><h2>모든 변환</h2>
+<details class="info allfeat"><summary>모든 기능 모아보기 <span class="fs">(${conversions.length}개)</span></summary>
 ${all}
-</section>
+</details>
 </main>
 ${footer(p)}
 <script type="module" src="${p}js/ui.js"></script>
+${fbScript(p)}
 </body>
 </html>`;
   w('index.html', html);
@@ -340,7 +386,7 @@ function docPage(slug, title, inner) {
   const p = '../';
   const url = `${BASE}/${slug}/`;
   w(`${slug}/index.html`, head({ title: `${title} | ${cfg.siteName}`, desc: `${cfg.siteName} ${title}`, url, p }) +
-    `\n<body>\n${draftBar()}\n${header(p, true)}\n<main class="wrap doc"><h1>${title}</h1>\n${inner}\n</main>\n${footer(p)}\n</body>\n</html>`);
+    `\n<body data-slug="${slug}">\n${draftBar()}\n${header(p, true)}\n<main class="wrap doc"><h1>${title}</h1>\n${inner}\n</main>\n${footer(p)}\n${fbScript(p)}\n</body>\n</html>`);
 }
 docPage('about', '소개', `<p>${SITE}는 이미지, PDF, 오디오, 영상, 문서 파일을 설치나 가입 없이 브라우저에서 바로 변환·편집할 수 있는 무료 도구입니다.</p>
 <h2>할 수 있는 일</h2>
@@ -348,8 +394,10 @@ docPage('about', '소개', `<p>${SITE}는 이미지, PDF, 오디오, 영상, 문
 <h2>파일은 어디로도 올라가지 않습니다</h2>
 <p>모든 변환은 이용자의 기기 안(브라우저)에서 처리됩니다. 선택한 파일은 사이트 서버로 전송되지 않고 저장되지도 않습니다. 영상·오디오 변환을 처음 사용할 때에만 변환 엔진(약 32MB)을 이 사이트에서 내려받으며, 이때에도 파일 내용은 어디로도 전송되지 않습니다.</p>
 ${cfg.contactEmail ? `<h2>문의</h2><p>${esc(cfg.contactEmail)}</p>` : `<h2>문의</h2>${draftBox('문의 메일 주소 자리 — 도메인 메일을 만들면 이 자리에 들어가요 (site.config.json 의 contactEmail)')}`}`);
-docPage('privacy', '개인정보처리방침', `<p>${SITE}(이하 "사이트")는 이용자의 이름·연락처 같은 개인정보를 수집하지 않으며, 회원가입이 없습니다.</p>
+docPage('privacy', '개인정보처리방침', `<p>${SITE}(이하 "사이트")는 회원가입이 없으며, 아래 "의견 보내기"에 이용자가 직접 적은 경우를 빼고는 이름·연락처 같은 개인정보를 수집하지 않습니다.</p>
 <h2>파일 처리</h2><p>이용자가 선택한 파일은 이용자의 브라우저 안에서만 처리되며, 사이트 서버로 전송되거나 저장되지 않습니다.</p>
+<h2>의견 보내기 (버그 신고·기능 제안)</h2><p>화면 오른쪽 아래 ✉ 버튼으로 의견을 보내면 의견 종류, 적은 내용, 답변 받을 이메일(적은 경우에만), 접수 시각, 보고 있던 도구 이름만 전송됩니다. 변환한 파일·파일 이름·파일 내용은 전송되지 않습니다. 접수된 내용은 운영자만 열람할 수 있는 곳에 보관하며, 이메일은 답변을 보내는 데에만 씁니다. 삭제를 원하면 같은 방법으로 요청해 주세요.</p>
+${draftBox('의견 보관 기간 자리 — 예: "답변 후 1년 뒤 삭제". 정식 오픈 전에 정해서 적어 주세요')}
 <h2>접속 기록</h2><p>사이트를 제공하는 호스팅 서비스에서 접속 기록(IP 주소, 접속 시각, 이용 기기 정보 등)이 자동으로 생성될 수 있습니다. 영상·오디오 변환 엔진은 이 사이트에서 직접 내려받으며, 드물게 사이트에서 받지 못하면 외부 CDN(jsDelivr 또는 unpkg)에서 받을 수 있고 이때 해당 CDN에 이용자의 IP 주소가 전달될 수 있습니다.</p>
 ${cfg.adsenseClient ? `<h2>쿠키와 광고</h2><p>사이트는 광고 제공을 위해 Google 등 제3자 광고 서비스를 사용하며, 이 경우 해당 서비스가 쿠키를 사용해 이용자의 관심사에 맞는 광고를 보여줄 수 있습니다. 이용자는 <a href="https://adssettings.google.com">Google 광고 설정</a>에서 맞춤 광고를 끄거나 브라우저 설정에서 쿠키를 차단·삭제할 수 있습니다.</p>` : ''}
 ${cfg.contactEmail ? `<h2>문의</h2><p>${esc(cfg.contactEmail)}</p>` : ''}

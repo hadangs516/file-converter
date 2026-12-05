@@ -13,6 +13,9 @@
 | `src/ui.js`, `src/pdfgrid.js`, `src/style.css` | 화면 |
 | `build.mjs` | `dist/` 에 사이트 전체를 만든다 |
 | `site.config.json` | 주소·문의 메일·광고·**초안 모드** 설정 |
+| `src/caps.js` | 기능 목록 하나로 업로드 추천·형식 고르기·전용 도구를 맞춘다 |
+| `src/feedback.js`, `feedback/` | ✉ 의견 보내기와 접수용 Apps Script (`feedback/설정 방법.md`) |
+| `tests/` | 자동 테스트: `npm test` (ffmpeg·ffprobe·python 필요, 결과 `tests/.out/report.md`) |
 | `build-artifact.mjs` | (선택) Claude 아티팩트용 미리보기 빌드 |
 
 ## 사용

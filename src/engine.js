@@ -219,17 +219,31 @@ async function encodeUnder(c0, targetBytes) {
   }
   return canvasToBlob(c, 'image/jpeg', 0.15);
 }
+// 목표 용량은 제출 사이트 기준인 십진수로 계산한다 (100KB = 100,000바이트, 1MB = 1,000,000바이트)
+export const targetBytes = (kb) => (kb >= 1024 ? 1000000 : kb * 1000);
+export const targetLabel = (kb) => (kb >= 1024 ? '1MB' : `${kb}KB`);
+const fmtBytes = (n) => (n < 1000 ? `${n}B` : n < 1e6 ? `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)}KB` : `${(n / 1e6).toFixed(2)}MB`);
 async function hCompress(entry, { files, opts, onProgress }) {
   const q = (opts?.quality ?? 70) / 100;
-  const target = (opts?.targetKB || 0) * 1024;
+  // 목표 용량: 직접 넣은 바이트(targetBytes) 또는 정해진 목표(targetKB). 1KB = 1,000바이트
+  const target = opts?.targetBytes > 0 ? Math.floor(opts.targetBytes) : opts?.targetKB ? targetBytes(opts.targetKB) : 0;
+  const label = opts?.targetLabel || (opts?.targetKB ? label : fmtBytes(target));
   const out = [];
   for (let i = 0; i < files.length; i++) {
     checkCancel();
     onProgress?.(i / files.length, `${i + 1}/${files.length} 압축 중`);
+    // 이미 목표 용량 이하면 다시 저장하지 않는다 (형식·투명 배경 그대로)
+    if (target && files[i].size <= target) {
+      out.push({ name: files[i].name, blob: files[i], note: `이미 ${label} 이하라서 원본 그대로예요. (형식·투명 배경도 그대로)` });
+      continue;
+    }
     const c = await decodeImage(files[i], '#ffffff');
     const blob = target ? await encodeUnder(c, target) : await canvasToBlob(c, 'image/jpeg', q);
+    if (target && blob.size > target) {
+      throw new Error(`${label} 이하로 줄이지 못했어요. 가장 작게 만든 결과도 ${fmtBytes(blob.size)}예요. 더 큰 목표를 골라 주세요.`);
+    }
     const src = normExt(files[i].name);
-    // 압축했더니 오히려 커졌으면 원본 유지 (목표 용량을 지정한 경우는 결과를 그대로 줌)
+    // 압축했더니 오히려 커졌으면 원본 유지
     const keep = !target && blob.size >= files[i].size;
     const notes = keep ? ['이미 충분히 작아서 원본 그대로예요.']
       : [(src === 'png' || src === 'webp') ? 'JPG로 저장돼서 투명한 배경은 흰색이 돼요.' : '', await gifNote(files[i], 'jpg'), c.svgNote];
@@ -737,7 +751,26 @@ const FFMPEG_MAX = 1024 * 1024 * 1024;
 const OUT_MIME = { mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac',
   mp4: 'video/mp4', mov: 'video/quicktime', mkv: 'video/x-matroska', webm: 'video/webm', avi: 'video/x-msvideo', gif: 'image/gif' };
 
-// cfg: { args, preIn?, outExt?(f), suffix? }
+// ffmpeg 가 파일을 읽으며 남기는 기록으로 길이·스트림을 알아낸다 (브라우저가 못 여는 MKV·AVI 등도 된다)
+async function probeMedia(ff, name) {
+  const lines = [];
+  const cb = ({ message }) => lines.push(message);
+  const prog = ffmpegProgress;
+  ffmpegProgress = null;
+  ff.on('log', cb);
+  try { await ff.exec(['-hide_banner', '-i', name]); } catch { /* 출력 파일이 없어서 실패 코드가 나오는 게 정상 */ }
+  finally { ff.off('log', cb); ffmpegProgress = prog; }
+  const log = lines.join('\n');
+  const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(log);
+  return {
+    duration: m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : null,
+    video: /Stream #[^\n]*Video:(?![^\n]*attached pic)/.test(log),
+    audio: /Stream #[^\n]*Audio:/.test(log),
+  };
+}
+const fmtSec = (s) => `${Math.round(s * 10) / 10}초`;
+
+// cfg: { args, preIn?, outExt?(f), suffix?, expect?(f) -> {video?, audio?, noAudio?}, plan?(f, info) -> { preIn?, args?, note? } }
 async function runFfmpeg(entry, { files, onProgress }, cfg) {
   onProgress?.(0, '변환 엔진을 불러오는 중 (처음 한 번만 걸려요)');
   const ff = await getFFmpeg();
@@ -754,15 +787,23 @@ async function runFfmpeg(entry, { files, onProgress }, cfg) {
       if (!f.size) throw new Error('빈 파일이에요.');
       if (f.size > FFMPEG_MAX) throw new Error('파일이 너무 커서 브라우저에서 처리할 수 없어요. (약 1GB 이하만 가능해요)');
       await ff.writeFile(inName, new Uint8Array(await f.arrayBuffer()));
-      const args = typeof cfg.args === 'function' ? cfg.args(f) : cfg.args;
-      const code = await ff.exec([...(cfg.preIn || []), '-i', inName, ...args, outName]);
+      // 구간을 고르는 도구는 원본 길이를 먼저 알아내서 불가능한 구간을 막는다
+      const plan = cfg.plan ? cfg.plan(f, await probeMedia(ff, inName)) : {};
+      checkCancel();
+      const args = plan.args || (typeof cfg.args === 'function' ? cfg.args(f) : cfg.args);
+      const code = await ff.exec([...(plan.preIn || cfg.preIn || []), '-i', inName, ...args, outName]);
       if (code !== 0) {
         throw new Error(entry.kind === 'vidaudio'
           ? '소리를 추출하지 못했습니다. 이 영상에 소리가 없거나 파일이 손상되었을 수 있습니다.'
           : '변환에 실패했습니다. 파일이 손상되었거나 지원하지 않는 코덱일 수 있습니다.');
       }
       const data = await ff.readFile(outName);
-      out.push({ name: `${baseName(f.name)}${cfg.suffix || ''}.${ext}`, blob: new Blob([data.buffer], { type: OUT_MIME[ext] }) });
+      // 결과가 실제로 열리고 필요한 영상·소리가 들어 있는지 확인한 뒤에만 성공으로 친다
+      const want = cfg.expect ? cfg.expect(f) : {};
+      const got = data.length ? await probeMedia(ff, outName) : null;
+      const bad = !got || (want.video && !got.video) || (want.audio && !got.audio) || (want.noAudio && got.audio) || got.duration === 0;
+      if (bad) throw new Error('변환 결과가 비어 있거나 재생할 수 없는 파일이라 저장하지 않았어요. 구간·옵션을 확인하고 다시 시도해 주세요.');
+      out.push({ name: `${baseName(f.name)}${cfg.suffix || ''}.${ext}`, blob: new Blob([data.buffer], { type: OUT_MIME[ext] }), note: plan.note, srcDuration: plan.duration, outDuration: got.duration });
     } catch (e) {
       if (cancelFlag) throw new Error('취소했어요.');
       // 종료 코드가 아니라 예외로 죽었다면 엔진이 망가진 것이므로 다음 변환에서 새로 불러온다
@@ -790,28 +831,50 @@ const VIDEO_EXTS = ['mp4', 'mov', 'mkv', 'webm', 'avi'];
 const sameExt = (f) => normExt(f.name) || 'mp4';
 
 // -vn: 앨범 아트(커버 이미지)가 든 음원이 M4A/OGG 변환에서 실패하는 것을 막는다
-const hAudio = (e, ctx) => runFfmpeg(e, ctx, { args: ['-vn', ...A_ARGS[e.output]] });
-const hVidAudio = (e, ctx) => runFfmpeg(e, ctx, { args: ['-vn', ...A_ARGS[e.output]] });
-const hVideo = (e, ctx) => runFfmpeg(e, ctx, { args: V_ARGS[e.output] });
-const hVidMute = (e, ctx) => runFfmpeg(e, ctx, { args: ['-c:v', 'copy', '-an'], outExt: sameExt, suffix: '_mute' });
+const AUDIO_OUT = () => ({ audio: true });
+const VIDEO_OUT = () => ({ video: true });
+const hAudio = (e, ctx) => runFfmpeg(e, ctx, { args: ['-vn', ...A_ARGS[e.output]], expect: AUDIO_OUT });
+const hVidAudio = (e, ctx) => runFfmpeg(e, ctx, { args: ['-vn', ...A_ARGS[e.output]], expect: AUDIO_OUT });
+const hVideo = (e, ctx) => runFfmpeg(e, ctx, { args: V_ARGS[e.output], expect: VIDEO_OUT });
+const hVidMute = (e, ctx) => runFfmpeg(e, ctx, { args: ['-c:v', 'copy', '-an'], outExt: sameExt, suffix: '_mute', expect: () => ({ video: true, noAudio: true }) });
+// 시작·끝 시간을 원본 길이와 맞춰 보고, 불가능한 구간이면 변환 전에 멈춘다
+function checkRange(start, end, dur) {
+  if (dur == null || !(dur > 0)) return { end, note: '' };
+  if (start >= dur) throw new Error(`시작 시간(${fmtSec(start)})이 파일 길이(${fmtSec(dur)})와 같거나 길어요. ${fmtSec(dur)}보다 앞에서 시작해 주세요.`);
+  if (end != null && end > dur + 0.05) return { end: dur, note: `끝 시간이 파일 길이(${fmtSec(dur)})보다 길어서 끝까지만 잘랐어요.` };
+  return { end, note: '' };
+}
 function hVidGif(e, ctx) {
   const o = ctx.opts || {};
   const w = o.width || 480, fps = o.fps || 12;
   const start = parseTime(o.start) || 0, len = parseTime(o.len) || 15;
+  if (!(len > 0)) throw new Error('길이는 0초보다 커야 해요.');
+  const vf = ['-vf', `fps=${fps},scale='min(${w},iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`, '-loop', '0'];
   return runFfmpeg(e, ctx, {
-    preIn: start > 0 ? ['-ss', String(start)] : [],
-    args: ['-t', String(len), '-vf', `fps=${fps},scale='min(${w},iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`, '-loop', '0'],
+    expect: VIDEO_OUT,
+    plan: (f, info) => {
+      const r = checkRange(start, start + len, info.duration);
+      return { duration: info.duration, preIn: start > 0 ? ['-ss', String(start)] : [], args: ['-t', String(r.end - start), ...vf], note: r.note || undefined };
+    },
   });
 }
 const VC = { msg: { h: 480, crf: 30, ab: '96k' }, normal: { h: 720, crf: 26, ab: '128k' }, small: { h: 360, crf: 34, ab: '64k' } };
-function hVidCompress(e, ctx) {
+async function hVidCompress(e, ctx) {
   const p = VC[ctx.opts?.preset] || VC.msg;
-  return runFfmpeg(e, ctx, {
+  const out = await runFfmpeg(e, ctx, {
     args: ['-vf', `scale=-2:'min(${p.h},ih)'`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(p.crf), '-pix_fmt', 'yuv420p',
       '-c:a', 'aac', '-b:a', p.ab, '-movflags', '+faststart'],
-    outExt: () => 'mp4', suffix: '_compressed',
+    outExt: () => 'mp4', suffix: '_compressed', expect: VIDEO_OUT,
+  });
+  // 줄이려고 했는데 오히려 커지면 원본을 그대로 돌려준다
+  return out.map((r, i) => {
+    const f = ctx.files[i];
+    if (r.blob.size < f.size) return r;
+    const toMp4 = normExt(f.name) !== 'mp4' ? ` MP4 형식이 꼭 필요하면 ${NAME_UP(normExt(f.name))} → MP4 변환을 이용해 주세요.` : '';
+    return { name: f.name, blob: f, note: `이미 충분히 작아서 원본 그대로예요. (다시 만들면 ${fmtBytes(f.size)} → ${fmtBytes(r.blob.size)}로 오히려 커져요)${toMp4}` };
   });
 }
+const NAME_UP = (x) => (x === 'webm' ? 'WebM' : String(x).toUpperCase());
 // 결과 파일의 실제 길이(초). 브라우저가 못 읽는 형식이면 0
 function mediaDuration(blob) {
   return new Promise((res) => {
@@ -828,42 +891,125 @@ function mediaDuration(blob) {
 }
 async function hTrim(e, ctx) {
   const o = ctx.opts || {};
-  const start = parseTime(o.start) || 0, end = parseTime(o.end);
-  if (end != null && end <= start) throw new Error('끝 시간은 시작 시간보다 커야 해요.');
-  const precise = !!o.precise;
-  const reenc = (f) => (VIDEO_EXTS.includes(normExt(f.name)) ? V_ARGS[normExt(f.name)] : A_ARGS[normExt(f.name)] || []);
+  // 구간 목록(컷 편집). 예전 방식(start·end 하나)도 받는다.
+  const raw = Array.isArray(o.segments) && o.segments.length ? o.segments : [{ start: o.start, end: o.end }];
+  const many = raw.length > 1;
+  const tag = (i) => (many ? `${i + 1}번째 구간: ` : '');
+  const segs0 = raw.map((g, i) => {
+    let start, end;
+    try { start = parseTime(g.start) || 0; end = parseTime(g.end); } catch (err) { throw new Error(tag(i) + err.message); }
+    if (end != null && end <= start) throw new Error(`${tag(i)}끝 시간은 시작 시간보다 커야 해요.`);
+    return { start, end };
+  });
+  if (!many) return trimOne(e, ctx, segs0[0].start, segs0[0].end, !!o.precise);
+  const isVideo = (f) => VIDEO_EXTS.includes(normExt(f.name));
   const out = await runFfmpeg(e, ctx, {
-    preIn: start > 0 ? ['-ss', String(start)] : [],
-    args: (f) => [...(end != null ? ['-t', String(end - start)] : []), ...(precise ? reenc(f) : ['-c', 'copy', '-avoid_negative_ts', 'make_zero'])],
     outExt: sameExt, suffix: '_cut',
+    expect: (f) => (isVideo(f) ? { video: true } : { audio: true }),
+    plan: (f, info) => {
+      const notes = [];
+      const segs = segs0.map((g, i) => {
+        let r;
+        try { r = checkRange(g.start, g.end, info.duration); } catch (err) { throw new Error(tag(i) + err.message); }
+        if (r.note) notes.push(`${i + 1}번째 구간은 끝을 파일 길이까지로 맞췄어요.`);
+        const end = r.end ?? info.duration;
+        if (end == null) throw new Error(`${tag(i)}파일 길이를 알 수 없어서 끝 시간을 적어 주세요.`);
+        return { start: g.start, end };
+      });
+      const v = isVideo(f) && info.video, a = info.audio;
+      if (!v && !a) throw new Error('영상이나 소리를 찾을 수 없는 파일이에요.');
+      const parts = [], ins = [];
+      segs.forEach((g, i) => {
+        if (v) { parts.push(`[0:v]trim=start=${g.start}:end=${g.end},setpts=PTS-STARTPTS[v${i}]`); ins.push(`[v${i}]`); }
+        if (a) { parts.push(`[0:a]atrim=start=${g.start}:end=${g.end},asetpts=PTS-STARTPTS[a${i}]`); ins.push(`[a${i}]`); }
+      });
+      parts.push(`${ins.join('')}concat=n=${segs.length}:v=${v ? 1 : 0}:a=${a ? 1 : 0}${v ? '[vc]' : ''}${a ? '[ac]' : ''}`);
+      if (v) parts.push('[vc]scale=trunc(iw/2)*2:trunc(ih/2)*2[vo]'); // 홀수 크기는 H.264 가 거부한다
+      const ext = sameExt(f);
+      const codec = v ? (V_ARGS[ext] || V_ARGS.mp4).slice(2) : (A_ARGS[ext] || []);
+      const want = segs.reduce((t, g) => t + (g.end - g.start), 0);
+      notes.unshift(`구간 ${segs.length}개를 목록 순서대로 이어 붙였어요.`);
+      return {
+        duration: info.duration, want, note: notes.join(' '),
+        args: ['-filter_complex', parts.join(';'), ...(v ? ['-map', '[vo]'] : []), ...(a ? ['-map', '[ac]'] : []), ...codec],
+      };
+    },
+  });
+  for (const r of out) {
+    const d = r.outDuration || await mediaDuration(r.blob);
+    if (d) r.note = `${r.note} 결과 길이는 약 ${d.toFixed(1)}초예요.`;
+  }
+  return out;
+}
+async function trimOne(e, ctx, start, end0, precise) {
+  const isVideo = (f) => VIDEO_EXTS.includes(normExt(f.name));
+  const reenc = (f) => (isVideo(f) ? V_ARGS[normExt(f.name)] : A_ARGS[normExt(f.name)] || []);
+  const out = await runFfmpeg(e, ctx, {
+    outExt: sameExt, suffix: '_cut',
+    expect: (f) => (isVideo(f) ? { video: true } : { audio: true }),
+    plan: (f, info) => {
+      const r = checkRange(start, end0, info.duration);
+      const end = r.end;
+      return {
+        duration: info.duration, want: end != null ? end - start : (info.duration ? info.duration - start : null), note: r.note,
+        preIn: start > 0 ? ['-ss', String(start)] : [],
+        args: [...(end != null ? ['-t', String(end - start)] : []), ...(precise ? reenc(f) : ['-c', 'copy', '-avoid_negative_ts', 'make_zero'])],
+      };
+    },
   });
   // 빠른 방식은 키프레임 단위로 잘려서 길이가 달라질 수 있으니 실제 결과 길이를 알려 준다
   for (const r of out) {
-    const d = await mediaDuration(r.blob);
-    if (!d) continue;
-    const want = end != null ? end - start : null;
-    r.note = `결과 길이는 약 ${d.toFixed(1)}초예요.`;
-    if (!precise && want != null && Math.abs(d - want) > 0.5) r.note += ` 빠르게 자르는 방식이라 요청한 ${want.toFixed(1)}초와 차이가 나요. 정확히 맞추려면 "정확하게 자르기"를 켜 주세요.`;
+    const d = r.outDuration || await mediaDuration(r.blob);
+    const notes = [r.note];
+    if (d) {
+      const want = end0 != null ? Math.min(end0, r.srcDuration || Infinity) - start : null;
+      notes.push(`결과 길이는 약 ${d.toFixed(1)}초예요.`);
+      if (!precise && want != null && Math.abs(d - want) > 0.5) notes.push(`빠르게 자르는 방식이라 요청한 ${want.toFixed(1)}초와 차이가 나요. 정확히 맞추려면 "정확하게 자르기"를 켜 주세요.`);
+    }
+    r.note = notes.filter(Boolean).join(' ') || undefined;
   }
   return out;
 }
 
 // ───────── 데이터/문서
-async function readTextSmart(file) {
-  const buf = await file.arrayBuffer();
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
-  catch { return new TextDecoder('euc-kr').decode(buf); } // 엑셀에서 저장한 한글 CSV
+// 글자 파일의 인코딩을 알아내 읽는다. 한글 깨짐 고치기와 CSV·JSON 변환이 같은 규칙을 쓴다.
+// BOM(UTF-8 / UTF-16 LE·BE) → BOM 없는 UTF-16(0 바이트가 한쪽 자리에 몰림) → UTF-8 → EUC-KR(CP949) 순서
+export function decodeText(input) {
+  const b = input instanceof Uint8Array ? input : new Uint8Array(input);
+  if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) return { text: new TextDecoder('utf-8').decode(b), how: 'UTF-8' };
+  if (b[0] === 0xff && b[1] === 0xfe) return { text: new TextDecoder('utf-16le').decode(b), how: 'UTF-16' };
+  if (b[0] === 0xfe && b[1] === 0xff) return { text: new TextDecoder('utf-16be').decode(b), how: 'UTF-16' };
+  const n = Math.min(b.length, 8192) & ~1;
+  if (n >= 4) {
+    let zEven = 0, zOdd = 0;
+    for (let i = 0; i < n; i++) if (b[i] === 0) { if (i % 2) zOdd++; else zEven++; }
+    const half = n / 2;
+    if (zOdd > half * 0.3 && zEven < half * 0.02) return { text: new TextDecoder('utf-16le').decode(b), how: 'UTF-16' };
+    if (zEven > half * 0.3 && zOdd < half * 0.02) return { text: new TextDecoder('utf-16be').decode(b), how: 'UTF-16' };
+  }
+  try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(b), how: 'UTF-8' }; } catch { /* 아래에서 다시 시도 */ }
+  const text = new TextDecoder('euc-kr').decode(b); // 엑셀·메모장에서 저장한 옛 한글 파일
+  if (text.includes('�') || text.includes('\0')) throw new Error('글자 인코딩을 알아내지 못했어요. UTF-8, EUC-KR(CP949), UTF-16 으로 저장된 파일만 읽을 수 있어요. 메모장에서 "UTF-8"로 다시 저장해 올려 주세요.');
+  return { text, how: 'EUC-KR(CP949)' };
 }
+async function readTextSmart(file) { return decodeText(await file.arrayBuffer()).text; }
 const escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const NUM_RE = /^(0|-?[1-9]\d{0,14})(\.\d+)?$/;
+// 숫자로 바꿔도 글자가 한 자도 달라지지 않는 값만 숫자로 본다 (앞뒤 공백·앞자리 0·끝자리 0·긴 자릿수는 글자 그대로)
+const NUM_RE = /^-?(0|[1-9]\d*)(\.\d*[1-9])?$/;
+export function safeNumber(s) {
+  if (typeof s !== 'string' || !NUM_RE.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && String(n) === s ? n : null;
+}
 const pad2 = (n) => String(n).padStart(2, '0');
 // 엑셀의 날짜·시간 칸은 CSV·JSON·HTML 에서 읽기 쉬운 글자(yyyy-mm-dd)로 바꾼다. (시간대 영향이 없게 엑셀 일련번호에서 직접 계산)
-function stringifyDates(X, ws) {
+// 맥 엑셀의 1904 날짜 체계 문서는 일련번호의 기준일이 달라서 그 설정을 함께 넘긴다.
+function stringifyDates(X, ws, date1904) {
   for (const k of Object.keys(ws)) {
     if (k[0] === '!') continue;
     const c = ws[k];
     if (!c || c.t !== 'n' || !c.z || !X.SSF.is_date(c.z)) continue;
-    const d = X.SSF.parse_date_code(c.v);
+    const d = X.SSF.parse_date_code(c.v, { date1904 });
     if (!d) continue;
     const hms = `${pad2(d.H)}:${pad2(d.M)}:${pad2(Math.floor(d.S))}`;
     const day = `${d.y}-${pad2(d.m)}-${pad2(d.d)}`;
@@ -871,24 +1017,56 @@ function stringifyDates(X, ws) {
     c.t = 's'; c.v = text; c.w = text; delete c.z;
   }
 }
-// CSV 는 글자 그대로 읽고(앞자리 0·긴 숫자 보존), 안전한 숫자만 숫자로 바꾼다
+// CSV 는 글자 그대로 읽고, "숫자로 바꾸기"일 때 값이 바뀌지 않는 숫자만 숫자로 바꾼다
 function fixCsvTypes(ws) {
   for (const k of Object.keys(ws)) {
     if (k[0] === '!') continue;
     const c = ws[k];
-    if (c && c.t === 's' && NUM_RE.test(String(c.v).trim())) { c.t = 'n'; c.v = Number(c.v); delete c.w; }
+    if (!c || c.t !== 's') continue;
+    const n = safeNumber(String(c.v));
+    if (n !== null) { c.t = 'n'; c.v = n; delete c.w; }
   }
 }
 const flatRow = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v && typeof v === 'object' ? JSON.stringify(v) : v]));
-function jsonRows(data) {
-  if (Array.isArray(data)) return data.map((x) => (x && typeof x === 'object' && !Array.isArray(x) ? flatRow(x) : { value: Array.isArray(x) ? JSON.stringify(x) : x }));
+const arrRows = (a) => a.map((x) => (x && typeof x === 'object' && !Array.isArray(x) ? flatRow(x) : { value: Array.isArray(x) ? JSON.stringify(x) : x }));
+// JSON 의 모양: 화면에서 "어떤 배열을 펼칠지·바깥 값을 넣을지"를 먼저 보여 주는 데 쓴다
+export function jsonShape(data) {
+  if (Array.isArray(data)) return { type: 'array', len: data.length, arrays: [], outer: [] };
   if (data && typeof data === 'object') {
-    const arrs = Object.values(data).filter(Array.isArray); // {"data":[...]} 같은 감싸기
-    return arrs.length === 1 ? jsonRows(arrs[0]) : [flatRow(data)];
+    const arrays = Object.entries(data).filter(([, v]) => Array.isArray(v)).map(([key, v]) => ({ key, len: v.length }));
+    return { type: 'object', arrays, outer: Object.keys(data).filter((k) => !Array.isArray(data[k])) };
   }
-  return [{ value: data }];
+  return { type: 'value', arrays: [], outer: [] };
 }
-async function hData(entry, { files, onProgress }) {
+export async function readJsonShape(file) {
+  try { return jsonShape(JSON.parse(await readTextSmart(file))); } catch { return null; }
+}
+// {version, label, data:[…]} 처럼 감싼 JSON: 고른 배열을 표로 펼치고, 바깥 값은 고른 대로 각 행에 열로 붙인다. 무엇을 뺐는지는 안내에 남긴다.
+function jsonRows(data, opts = {}) {
+  if (Array.isArray(data)) return { rows: arrRows(data), note: '' };
+  if (!data || typeof data !== 'object') return { rows: [{ value: data }], note: '' };
+  const shape = jsonShape(data);
+  if (!shape.arrays.length) return { rows: [flatRow(data)], note: '' };
+  const key = shape.arrays.some((a) => a.key === opts.jsonArray) ? opts.jsonArray : shape.arrays[0].key;
+  const keepOuter = opts.jsonOuter !== false;
+  const others = shape.arrays.filter((a) => a.key !== key).map((a) => a.key);
+  let rows = arrRows(data[key]);
+  const notes = [`"${key}" 배열(${data[key].length}개)을 표로 펼쳤어요.`];
+  if (shape.outer.length) {
+    if (keepOuter) {
+      const outer = flatRow(Object.fromEntries(shape.outer.map((k) => [k, data[k]])));
+      rows = rows.map((r) => {
+        const o = {};
+        for (const [k, v] of Object.entries(outer)) o[k in r ? `상위.${k}` : k] = v;
+        return { ...o, ...r };
+      });
+      notes.push(`바깥 값 ${shape.outer.join(', ')}은(는) 각 행에 열로 넣었어요.`);
+    } else notes.push(`바깥 값 ${shape.outer.join(', ')}은(는) 넣지 않았어요.`);
+  }
+  if (others.length) notes.push(`다른 배열 ${others.join(', ')}은(는) 넣지 않았어요.`);
+  return { rows, note: notes.join(' ') };
+}
+async function hData(entry, { files, opts, onProgress }) {
   await loadScript(V + 'xlsx.full.min.js');
   const X = window.XLSX;
   const from = entry.inputs[0], to = entry.output;
@@ -899,44 +1077,51 @@ async function hData(entry, { files, onProgress }) {
     const f = files[i];
     if (!f.size) throw new Error('빈 파일이에요.');
     const base = baseName(f.name);
-    let wb;
+    let wb, note;
     if (from === 'csv') {
-      wb = X.read(await readTextSmart(f), { type: 'string', raw: true });
-      wb.SheetNames.forEach((n) => fixCsvTypes(wb.Sheets[n]));
+      const text = await readTextSmart(f);
+      if (!text.trim()) throw new Error('빈 파일이에요.');
+      wb = X.read(text, { type: 'string', raw: true });
+      // 기본은 값이 바뀌지 않는 숫자만 숫자로. "원문 그대로"면 모든 칸을 글자 그대로 둔다. (HTML 은 보이는 그대로가 맞아서 항상 원문)
+      if (opts?.numbers !== 'raw' && to !== 'html') wb.SheetNames.forEach((n) => fixCsvTypes(wb.Sheets[n]));
     } else if (from === 'json') {
       let data;
-      try { data = JSON.parse(await readTextSmart(f)); } catch { throw new Error('JSON 형식이 올바르지 않아요. 괄호·쉼표·따옴표를 확인해 주세요.'); }
+      try { data = JSON.parse(await readTextSmart(f)); } catch (e) { throw new Error(/인코딩/.test(e?.message) ? e.message : 'JSON 형식이 올바르지 않아요. 괄호·쉼표·따옴표를 확인해 주세요.'); }
+      const r = jsonRows(data, opts);
+      if (!r.rows.length) throw new Error('표로 만들 내용이 없어요. (배열이 비어 있어요)');
+      note = r.note || undefined;
       wb = X.utils.book_new();
-      X.utils.book_append_sheet(wb, X.utils.json_to_sheet(jsonRows(data)), 'Sheet1');
+      X.utils.book_append_sheet(wb, X.utils.json_to_sheet(r.rows), 'Sheet1');
     } else {
       const buf = await f.arrayBuffer();
       const h = new Uint8Array(buf.slice(0, 4));
       const zip = h[0] === 0x50 && h[1] === 0x4b, cfb = h[0] === 0xd0 && h[1] === 0xcf && h[2] === 0x11 && h[3] === 0xe0;
       if (!zip && !cfb) throw new Error('엑셀 파일이 아니거나 손상된 파일이에요.');
       wb = X.read(buf, { type: 'array', cellNF: true });
-      if (to !== 'xlsx') wb.SheetNames.forEach((n) => stringifyDates(X, wb.Sheets[n]));
+      const d1904 = !!wb.Workbook?.WBProps?.date1904;
+      if (to !== 'xlsx') wb.SheetNames.forEach((n) => stringifyDates(X, wb.Sheets[n], d1904));
     }
 
     if (to === 'xlsx') {
       const bytes = X.write(wb, { bookType: 'xlsx', type: 'array' });
-      out.push({ name: `${base}.xlsx`, blob: new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) });
+      out.push({ name: `${base}.xlsx`, blob: new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), note });
     } else if (to === 'csv') {
       const names = wb.SheetNames;
       for (const sn of names) {
         const csv = '﻿' + X.utils.sheet_to_csv(wb.Sheets[sn]); // BOM: 엑셀에서 한글 안 깨지게
-        out.push({ name: names.length === 1 ? `${base}.csv` : `${base}_${sn}.csv`, blob: new Blob([csv], { type: 'text/csv;charset=utf-8' }) });
+        out.push({ name: names.length === 1 ? `${base}.csv` : `${base}_${sn}.csv`, blob: new Blob([csv], { type: 'text/csv;charset=utf-8' }), note });
       }
     } else if (to === 'html') {
       const one = wb.SheetNames.length === 1;
       const body = wb.SheetNames.map((sn) => (one ? '' : `<h2>${escHtml(sn)}</h2>`) + X.utils.sheet_to_html(wb.Sheets[sn], { header: '', footer: '' })).join('\n');
       const css = 'table{border-collapse:collapse;font:14px sans-serif}td,th{border:1px solid #ccc;padding:4px 8px}';
       const html = `<!doctype html><html lang="ko"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'none'"><title>${escHtml(base)}</title><style>${css}</style><body>${body}</body></html>`;
-      out.push({ name: `${base}.html`, blob: new Blob([html], { type: 'text/html;charset=utf-8' }) });
+      out.push({ name: `${base}.html`, blob: new Blob([html], { type: 'text/html;charset=utf-8' }), note });
     } else if (to === 'json') {
       const rows = (sn) => X.utils.sheet_to_json(wb.Sheets[sn], { defval: '' });
       const obj = wb.SheetNames.length === 1 ? rows(wb.SheetNames[0]) : Object.fromEntries(wb.SheetNames.map((s) => [s, rows(s)]));
       const json = JSON.stringify(obj, null, 2);
-      out.push({ name: `${base}.json`, blob: new Blob([json], { type: 'application/json' }) });
+      out.push({ name: `${base}.json`, blob: new Blob([json], { type: 'application/json' }), note });
     }
   }
   return out;
@@ -950,6 +1135,7 @@ async function hDocx(entry, { files, onProgress }) {
     const arrayBuffer = await files[i].arrayBuffer();
     if (entry.output === 'txt') {
       const r = await window.mammoth.extractRawText({ arrayBuffer });
+      if (!r.value.trim()) throw new Error(NO_TEXT);
       out.push({ name: `${baseName(files[i].name)}.txt`, blob: new Blob([r.value], { type: 'text/plain;charset=utf-8' }) });
     } else {
       const r = await window.mammoth.convertToHtml({ arrayBuffer });
@@ -959,13 +1145,17 @@ async function hDocx(entry, { files, onProgress }) {
   }
   return out;
 }
+const NO_TEXT = '문서를 읽었지만 꺼낼 글자가 없어요. 그림이나 도형만 있는 문서일 수 있어요. (빈 TXT는 만들지 않았어요)';
+const HWPX_BROKEN = '한글(HWPX) 문서 내용이 손상되어 읽지 못했어요. 한글에서 열어 다시 저장한 뒤 올려 주세요.';
 async function hHwpx(entry, { files, onProgress }) {
   await loadScript(V + 'jszip.min.js');
   const out = [];
   for (let i = 0; i < files.length; i++) {
     checkCancel();
     onProgress?.(i / files.length, `${i + 1}/${files.length} 변환 중`);
-    const zip = await window.JSZip.loadAsync(await files[i].arrayBuffer());
+    let zip;
+    try { zip = await window.JSZip.loadAsync(await files[i].arrayBuffer()); }
+    catch { throw new Error('HWPX 파일이 아니거나 손상됐어요. 구형 한글(.hwp) 파일은 한글에서 "HWPX"로 다시 저장해 올려 주세요.'); }
     const sections = Object.keys(zip.files)
       .filter((n) => /^Contents\/section\d+\.xml$/i.test(n))
       .sort((a, b) => parseInt(a.match(/\d+/)[0]) - parseInt(b.match(/\d+/)[0]));
@@ -973,6 +1163,7 @@ async function hHwpx(entry, { files, onProgress }) {
     const lines = [];
     for (const sn of sections) {
       const xml = new DOMParser().parseFromString(await zip.files[sn].async('string'), 'application/xml');
+      if (xml.getElementsByTagName('parsererror').length) throw new Error(HWPX_BROKEN);
       const groups = new Map();
       for (const t of xml.getElementsByTagNameNS('*', 't')) {
         let p = t.parentNode;
@@ -982,6 +1173,7 @@ async function hHwpx(entry, { files, onProgress }) {
       }
       for (const v of groups.values()) lines.push(v);
     }
+    if (!lines.join('').trim()) throw new Error(NO_TEXT);
     out.push({ name: `${baseName(files[i].name)}.txt`, blob: new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }) });
   }
   return out;
@@ -1009,14 +1201,8 @@ async function hPdfText(entry, { files, onProgress }) {
 async function hEncoding(entry, { files }) {
   const out = [];
   for (const f of files) {
-    const b = new Uint8Array(await f.arrayBuffer());
-    let text, how;
-    if (b[0] === 0xff && b[1] === 0xfe) { text = new TextDecoder('utf-16le').decode(b); how = 'UTF-16'; }
-    else if (b[0] === 0xfe && b[1] === 0xff) { text = new TextDecoder('utf-16be').decode(b); how = 'UTF-16'; }
-    else {
-      try { text = new TextDecoder('utf-8', { fatal: true }).decode(b); how = 'UTF-8'; }
-      catch { text = new TextDecoder('euc-kr').decode(b); how = 'EUC-KR(CP949)'; }
-    }
+    if (!f.size) throw new Error('빈 파일이에요.');
+    const { text, how } = decodeText(await f.arrayBuffer());
     const ext = normExt(f.name) || 'txt';
     const bom = ext === 'csv' ? '﻿' : ''; // 엑셀에서 열 때 한글이 깨지지 않게
     out.push({ name: `${baseName(f.name)}_utf8.${ext}`, blob: new Blob([bom + text], { type: `text/${ext === 'csv' ? 'csv' : 'plain'};charset=utf-8` }),
@@ -1112,22 +1298,27 @@ export function friendly(e) {
   return '변환하지 못했어요. 파일이 손상되었거나 지원하지 않는 형식일 수 있어요.';
 }
 
+// 0바이트 결과는 어떤 경우에도 "완료"로 내보내지 않는다
+function checkOut(r) {
+  if (!Array.isArray(r) || !r.length || r.some((o) => !o?.blob?.size)) throw new Error('변환 결과가 비어 있어서 저장하지 않았어요. 파일이 손상되었거나 지원하지 않는 내용일 수 있어요.');
+  return r;
+}
 export async function run(entry, ctx) {
   const h = handlers[entry.kind];
   if (!h) throw new Error('지원하지 않는 변환입니다.');
   cancelFlag = false;
   const files = ctx.files || [];
   if (!PERFILE.has(entry.kind) || files.length < 2) {
-    try { return await h(entry, ctx); } catch (e) { throw cancelFlag ? new Error('취소했어요.') : new Error(friendly(e)); }
+    try { return checkOut(await h(entry, ctx)); } catch (e) { throw cancelFlag ? new Error('취소했어요.') : new Error(friendly(e)); }
   }
   const out = [], errors = [];
   for (let i = 0; i < files.length; i++) {
     checkCancel();
     try {
-      const r = await h(entry, {
+      const r = checkOut(await h(entry, {
         ...ctx, files: [files[i]],
         onProgress: (p, m) => ctx.onProgress?.((i + p) / files.length, m ? `(${i + 1}/${files.length}) ${m}` : undefined),
-      });
+      }));
       out.push(...r);
     } catch (e) {
       if (cancelFlag) throw new Error('취소했어요.');
@@ -1140,15 +1331,28 @@ export async function run(entry, ctx) {
   return out;
 }
 
+// 이름이 겹치면 "이름 (2).jpg", "이름 (3).jpg" 처럼 같은 규칙으로 번호를 붙인다 (대소문자만 다른 이름도 겹침으로 본다)
+export function uniqueNames(names) {
+  const used = new Set();
+  return names.map((name) => {
+    const m = /^(.*?)(\.[^.]+)?$/.exec(name);
+    let n = name, k = 2;
+    while (used.has(n.toLowerCase())) n = `${m[1]} (${k++})${m[2] || ''}`;
+    used.add(n.toLowerCase());
+    return n;
+  });
+}
+// 파일 이름에 쓸 수 없는 글자를 정리한다 (윈도우·맥·안드로이드 공통). 비면 기본 이름으로.
+export function safeBase(base, fallback = 'file') {
+  let s = String(base ?? '').normalize('NFC').replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(s)) s = `_${s}`;
+  if (s.length > 150) s = s.slice(0, 150).trim();
+  return s || fallback;
+}
 export async function zipAll(items) {
   await loadScript(V + 'jszip.min.js');
   const zip = new window.JSZip();
-  const used = new Set();
-  for (const it of items) {
-    let n = it.name, k = 1;
-    while (used.has(n)) n = it.name.replace(/(\.[^.]+)?$/, `_${k++}$1`);
-    used.add(n);
-    zip.file(n, it.blob);
-  }
+  const names = uniqueNames(items.map((it) => it.name));
+  items.forEach((it, i) => zip.file(names[i], it.blob));
   return zip.generateAsync({ type: 'blob' });
 }

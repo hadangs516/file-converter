@@ -70,13 +70,20 @@ export async function createGrid(file, mode, onChange) {
     g.restore();
   }
 
-  const btn = (label, title, fn, wide) => el('button', { type: 'button', class: 'pb' + (wide ? ' wide' : ''), title, 'aria-label': title, onclick: (e) => { e.stopPropagation(); fn(); } }, label);
+  const btn = (label, title, fn, wide, key) => el('button', { type: 'button', class: 'pb' + (wide ? ' wide' : ''), title, 'aria-label': title, ...(key ? { 'data-k': key } : {}), onclick: (e) => { e.stopPropagation(); fn(); } }, label);
   const changed = () => { render(); onChange?.(); };
+  // 그리드를 다시 그린 뒤에도 키보드 초점이 같은 쪽(같은 버튼)에 남게 한다
+  const refocus = (i, key) => {
+    const card = grid.querySelector(`.pcard[data-i="${i}"]`);
+    const target = key ? card?.querySelector(`button[data-k="${key}"]:not(:disabled)`) || card?.querySelector('button:not(:disabled)') : card;
+    target?.focus({ preventScroll: false });
+  };
   const move = (i, d) => {
     const j = i + d;
     if (j < 0 || j >= pages.length) return;
     [pages[i], pages[j]] = [pages[j], pages[i]];
     changed();
+    refocus(j, d < 0 ? 'prev' : 'next');
   };
 
   function finalPages() {
@@ -97,17 +104,23 @@ export async function createGrid(file, mode, onChange) {
         card.tabIndex = 0;
         card.setAttribute('role', 'checkbox');
         card.setAttribute('aria-checked', String(pg.sel));
-        const toggle = (shift) => {
+        card.setAttribute('aria-label', `${i + 1}쪽 ${mode === 'delete' ? '지우기' : '남기기'}`);
+        const toggle = (shift, keyboard) => {
           if (shift && lastSel >= 0) {
             const [a, b] = [Math.min(lastSel, i), Math.max(lastSel, i)];
             for (let k = a; k <= b; k++) pages[k].sel = true;
           } else pg.sel = !pg.sel;
           lastSel = i;
+          const hadFocus = keyboard || document.activeElement === card;
           changed();
+          if (hadFocus) refocus(i);
         };
-        card.addEventListener('click', (e) => toggle(e.shiftKey));
-        card.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(false); } });
+        card.addEventListener('click', (e) => toggle(e.shiftKey, false));
+        card.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(e.shiftKey, true); } });
       } else {
+        card.tabIndex = -1;
+        card.setAttribute('role', 'group');
+        card.setAttribute('aria-label', `${i + 1}번째 쪽${pg.blank ? ' (빈 쪽)' : ` (원래 ${pg.src + 1}쪽)`}${pg.rot ? `, ${pg.rot}도 회전` : ''}`);
         card.draggable = true;
         card.addEventListener('dragstart', (e) => { dragFrom = i; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); card.classList.add('drag'); });
         card.addEventListener('dragend', () => card.classList.remove('drag'));
@@ -121,12 +134,14 @@ export async function createGrid(file, mode, onChange) {
           dragFrom = -1;
           changed();
         });
-        card.append(el('div', { class: 'pctl' },
-          btn('◀', '앞으로', () => move(i, -1)),
-          btn('↻', '오른쪽으로 돌리기', () => { pg.rot = (pg.rot + 90) % 360; changed(); }),
-          btn('⧉', '복제', () => { pages.splice(i + 1, 0, { ...pg }); changed(); }),
-          btn('✕', '삭제', () => { pages.splice(i, 1); changed(); }),
-          btn('▶', '뒤로', () => move(i, 1))));
+        const prev = btn('◀', `${i + 1}번째 쪽 앞으로`, () => move(i, -1), false, 'prev');
+        const next = btn('▶', `${i + 1}번째 쪽 뒤로`, () => move(i, 1), false, 'next');
+        prev.disabled = i === 0; next.disabled = i === pages.length - 1;
+        card.append(el('div', { class: 'pctl' }, prev,
+          btn('↻', `${i + 1}번째 쪽 오른쪽으로 돌리기`, () => { pg.rot = (pg.rot + 90) % 360; changed(); refocus(i, 'rot'); }, false, 'rot'),
+          btn('⧉', `${i + 1}번째 쪽 복제`, () => { pages.splice(i + 1, 0, { ...pg }); changed(); refocus(i + 1, 'dup'); }, false, 'dup'),
+          btn('✕', `${i + 1}번째 쪽 삭제`, () => { pages.splice(i, 1); changed(); refocus(Math.min(i, pages.length - 1), 'del'); }, false, 'del'),
+          next));
       }
       if (ready.has(pg.src) || pg.blank) paint(card); else io.observe(card);
       return card;
