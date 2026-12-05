@@ -239,6 +239,20 @@ test('피드백2-1 홈: 파일을 올린 뒤 형식 고르기 → 파일·순서
   ok(/WebP/i.test(await page.textContent('#targets .chip.on')), '빼고 계속한 뒤 WebP 선택 안 됨');
 }, { all: true });
 
+test('홈: JPG를 올리고 PNG → WebP를 골라도 안내는 실제 첨부 형식(JPG)으로', async (page) => {
+  await open(page);
+  await add(page, ['rotated.jpg']);
+  const pick = async (side, name) => { await page.click(side === 'from' ? '#ppFrom' : '#ppTo'); await page.waitForSelector('dialog.fmtdlg[open]'); await page.click(`dialog.fmtdlg .fmtopt:text-is("${name}")`); };
+  await pick('from', 'PNG'); await pick('to', 'WebP');
+  const pm = await page.textContent('#ppMsg');
+  ok(/JPG WebP 변환/.test(pm) && !/PNG WebP/.test(pm), `선택기 안내: ${pm}`);
+  await page.click('#ppGo');
+  const m = await page.textContent('#msg');
+  ok(/JPG WebP 변환/.test(m) && !/PNG WebP/.test(m), `맞춘 뒤 안내: ${m}`);
+  const r = await go(page); ok(r.saving, r.msg);
+  eq((await saveOne(page)).name, 'rotated.webp', '결과 이름');
+}, { all: true });
+
 test('전용 도구: 다른 형식은 넣지 않고 이유·메인 링크를 보여 줌', async (page) => {
   await open(page, 'png-to-jpg');
   await add(page, ['a-red.png', 'precise.csv']);

@@ -1063,9 +1063,11 @@ if (pp) {
     ppChoice.replaceChildren(); ppChoice.hidden = true;
     ppMsg.classList.remove('err');
     const n = state.files.length;
+    const t = c && n && matchFor(c) ? realTitle(c) : null;
     ppMsg.textContent = !c ? (sel.from || sel.to ? '반대쪽 형식도 골라 주세요. 바꿀 수 있는 형식만 보여요.' : '')
       : !n ? `${c.title} 화면으로 이동해요.`
-        : matchFor(c) ? `위에 올린 파일 ${n}개로 바로 ${c.title}을(를) 준비해요. 파일과 순서는 그대로예요.`
+        : t ? (t.same ? `위에 올린 파일 ${n}개로 바로 ${t.title}을(를) 준비해요. 파일과 순서는 그대로예요.`
+          : `올린 파일이 ${t.from} 파일이라서 ${t.title}(으)로 준비해요. 파일 ${n}개와 순서는 그대로예요.`)
           : `위에 올린 파일 ${n}개는 이 변환에 맞지 않아요. 누르면 이유와 선택지를 보여 드려요.`;
     goPP.onclick = c ? () => applyPair(c) : null;
   };
@@ -1076,6 +1078,14 @@ if (pp) {
     const exts = [...new Set(state.files.map((f) => normExt(f.name)))];
     return targetsFor(exts, conversions).find((x) => keyOf(x) === keyOf(c)) || null;
   }
+  // 안내에 쓸 이름은 고른 "변환 전"이 아니라 실제로 올린 파일 형식으로 (PNG→WebP를 골라도 JPG를 올렸으면 "JPG WebP 변환")
+  function realTitle(c) {
+    const exts = [...new Set(state.files.map((f) => normExt(f.name)))];
+    const from = exts.map(nm).join('·');
+    if (exts.length === 1 && exts[0] === sel.from) return { title: c.title, from, same: true };
+    const one = exts.length === 1 && entryFor(exts[0], c.output, conversions);
+    return { title: one ? one.title : `${from} → ${nm(c.output)} 변환`, from, same: false };
+  }
   // 올린 파일이 없으면 전용 화면으로 이동. 있으면 파일을 버리지 않고 위 변환 화면에서 이어 간다.
   function applyPair(c) {
     if (!state.files.length) { location.href = `${c.slug}/`; return; }
@@ -1083,7 +1093,7 @@ if (pp) {
     const m = matchFor(c);
     if (m) {
       state.entry = m;
-      clearResults(); setMsg(`${c.title}(으)로 맞췄어요. 올린 파일 ${state.files.length}개는 순서 그대로예요. "${m.goLabel}"을 눌러 주세요.`);
+      clearResults(); setMsg(`${realTitle(c).title}(으)로 맞췄어요. 올린 파일 ${state.files.length}개는 순서 그대로예요. "${m.goLabel}"을 눌러 주세요.`);
       renderTargets(); renderFiles(); renderOpts(); refreshGo();
       render();
       goBtn.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
