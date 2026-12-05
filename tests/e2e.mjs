@@ -196,6 +196,49 @@ test('홈: 형식이 안 맞는 파일을 더하면 이유를 알리고 아무�
   ok(await page.$('#targets .chip'), '맞지 않는 파일을 뺀 뒤에도 변환 버튼 없음');
 }, { all: true });
 
+test('홈: 파일 올린 뒤 선택지는 "변환"과 "부가 기능"으로 나뉨', async (page) => {
+  await open(page);
+  await add(page, ['a-red.png']);
+  const r = await page.evaluate(() => {
+    const out = {}; let cur = '';
+    for (const x of document.querySelector('#targets').children) {
+      if (x.classList.contains('lbl')) { cur = x.textContent; out[cur] = []; } else if (x.classList.contains('chip')) out[cur].push(x.textContent);
+    }
+    return out;
+  });
+  eq(Object.keys(r), ['변환', '부가 기능'], '묶음 이름');
+  ok(r['변환'].some((t) => /WebP/i.test(t)) && !r['변환'].some((t) => /줄이기|크기/.test(t)), `변환 묶음: ${r['변환']}`);
+  ok(r['부가 기능'].some((t) => /줄이기/.test(t)) && !r['부가 기능'].some((t) => /^WebP$/i.test(t)), `부가 기능 묶음: ${r['부가 기능']}`);
+}, { all: true });
+
+test('피드백2-1 홈: 파일을 올린 뒤 형식 고르기 → 파일·순서 그대로 결과 2개 / 안 맞는 파일은 빼지 않고 이유', async (page) => {
+  await open(page);
+  await add(page, ['b-green.png', 'a-red.png']);
+  const pick = async (side, name) => { await page.click(side === 'from' ? '#ppFrom' : '#ppTo'); await page.waitForSelector('dialog.fmtdlg[open]'); await page.click(`dialog.fmtdlg .fmtopt:text-is("${name}")`); };
+  await pick('from', 'PNG'); await pick('to', 'WebP');
+  ok(/2개/.test(await page.textContent('#ppMsg')), `안내: ${await page.textContent('#ppMsg')}`);
+  const url = page.url();
+  await page.click('#ppGo');
+  eq(page.url(), url, '다른 화면으로 이동함');
+  eq(await fileNames(page), ['b-green.png', 'a-red.png'], '파일·순서');
+  ok(/WebP/i.test(await page.textContent('#targets .chip.on')), `선택된 변환: ${await page.textContent('#targets .chip.on')}`);
+  const r = await go(page); ok(r.saving, r.msg);
+  const fs2 = await saveEach(page, 2);
+  eq(fs2.map((o) => o.name), ['b-green.webp', 'a-red.webp'], '결과 이름·순서');
+  // 맞지 않는 파일이 섞이면: 아무것도 빼지 않고 이유와 선택지
+  await open(page);
+  await add(page, ['a-red.png', 'tone3s.mp3']);
+  await pick('from', 'PNG'); await pick('to', 'WebP');
+  await page.click('#ppGo');
+  eq(page.url(), url, '안 맞는데 이동함');
+  const msg = await page.textContent('#ppMsg');
+  ok(/tone3s\.mp3/.test(msg) && /그대로/.test(msg), `이유: ${msg}`);
+  eq(await fileNames(page), ['a-red.png', 'tone3s.mp3'], '파일이 빠짐');
+  await page.click('.ppchoice button:has-text("빼고 계속")');
+  eq(await fileNames(page), ['a-red.png'], '고른 뒤 남은 파일');
+  ok(/WebP/i.test(await page.textContent('#targets .chip.on')), '빼고 계속한 뒤 WebP 선택 안 됨');
+}, { all: true });
+
 test('전용 도구: 다른 형식은 넣지 않고 이유·메인 링크를 보여 줌', async (page) => {
   await open(page, 'png-to-jpg');
   await add(page, ['a-red.png', 'precise.csv']);
@@ -347,6 +390,34 @@ test('컷 편집: 둘째 구간 시작이 길이를 넘으면 막음 / 오디오
   await page.fill('#opts .seglist li >> nth=1 >> .segs', '2');
   r = await go(page, 240000); ok(r.saving, r.msg);
   near(dur((await saveOne(page)).file), 2.0, 0.15, '오디오 이어 붙인 길이');
+}, { timeout: 300000 });
+
+test('피드백2-2 컷 편집: 길이가 다른 영상 일괄 — 짧은 영상만 실패, 긴 영상은 저장 / 짧은 영상만이면 막음', async (page) => {
+  await open(page, 'video-trim');
+  await add(page, ['clip2s.mp4', 'clip8s.mp4']);
+  await page.waitForFunction(() => [...document.querySelectorAll('#files .fs')].every((x) => /길이/.test(x.textContent)));
+  await page.fill('#opts .seglist li >> nth=0 >> .segs', '0:03');
+  await page.fill('#opts .seglist li >> nth=0 >> .sege', '0:06');
+  await page.check('#opts input[type=checkbox]');
+  let r = await go(page, 240000);
+  ok(r.saving, `막힘: ${r.msg}`);
+  ok(r.errs.length === 1 && /clip2s\.mp4/.test(r.errs[0]) && /시작 시간/.test(r.errs[0]), `실패 안내: ${r.errs}`);
+  const o = await saveOne(page);
+  ok(/clip8s/.test(o.name), `결과 이름 ${o.name}`);
+  near(dur(o.file), 3.0, 0.2, '긴 영상 결과 길이');
+  await page.keyboard.press('Escape').catch(() => {});
+  // 여러 구간: 어느 영상의 몇 번째 구간인지
+  await open(page, 'video-trim');
+  await add(page, ['clip2s.mp4']);
+  await page.waitForFunction(() => /길이/.test(document.querySelector('#files .fs').textContent));
+  await page.fill('#opts .seglist li >> nth=0 >> .segs', '3');
+  r = await go(page);
+  ok(!r.saving && /clip2s\.mp4/.test(r.msg) && /시작 시간/.test(r.msg), `짧은 영상만: ${r.msg}`);
+  await page.fill('#opts .seglist li >> nth=0 >> .segs', '0');
+  await page.click('#opts .addseg');
+  await page.fill('#opts .seglist li >> nth=1 >> .segs', '5');
+  r = await go(page);
+  ok(!r.saving && /clip2s\.mp4/.test(r.msg) && /2번째 구간/.test(r.msg), `여러 구간: ${r.msg}`);
 }, { timeout: 300000 });
 
 test('용량 줄이기: 목표 용량을 숫자·단위로 직접 정함 (그 크기 이하)', async (page) => {

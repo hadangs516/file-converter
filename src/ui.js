@@ -1,6 +1,6 @@
 import { conversions as ALL, NAMES } from './registry.js';
 import { run, normExt, zipAll, cancelRun, gifFrames, uniqueNames, safeBase, readJsonShape } from './engine.js';
-import { targetsFor, inputsOf, choicesFor, entryFor } from './caps.js';
+import { targetsFor, inputsOf, choicesFor, entryFor, FORMAT_KINDS } from './caps.js';
 
 // Claude 아티팩트 안에서 열린 미리보기에서는 외부 CDN(영상·오디오 엔진)을 받을 수 없고, 저장은 아티팩트의 저장 기능으로 해야 한다
 const IN_ARTIFACT = typeof window !== 'undefined' && !!window.claude?.use;
@@ -627,17 +627,21 @@ function renderTargets() {
           : exts[0] ? `.${exts[0]} 파일은 아직 지원하지 않아요.` : '형식을 알 수 없는 파일이에요.', true);
     }
   }
+  // 형식 바꾸기(변환)와 그 밖의 도구(부가 기능)를 나눠서 보여 준다
+  const conv = ents.filter((c) => FORMAT_KINDS.has(c.kind)), extra = ents.filter((c) => !FORMAT_KINDS.has(c.kind));
+  ents = [...conv, ...extra];
   // 파일을 더 올려도 고른 변환은 유지한다
   const prev = state.entry && ents.find((c) => keyOf(c) === keyOf(state.entry));
   state.entry = prev || ents[0] || null;
-  if (ents.length) targetsEl.append(el('p', { class: 'lbl', id: 'tlbl' }, '무엇으로 바꿀까요?'));
-  for (const c of ents) {
+  const chip = (c) => {
     const label = c.chip || (c.kind === 'text' ? c.toName : c.verb ? c.title.replace(/^이미지 /, '') : c.toName);
-    targetsEl.append(el('button', {
+    return el('button', {
       class: 'chip' + (c === state.entry ? ' on' : ''), type: 'button', 'aria-pressed': String(c === state.entry),
       onclick: () => { state.entry = c; clearResults(); setMsg(''); renderTargets(); renderFiles(); renderOpts(); refreshGo(); targetsEl.querySelector('.chip.on')?.focus(); },
-    }, label));
-  }
+    }, label);
+  };
+  if (conv.length) targetsEl.append(el('p', { class: 'lbl', id: 'tlbl' }, '변환'), ...conv.map(chip));
+  if (extra.length) targetsEl.append(el('p', { class: 'lbl', id: 'tlbl2' }, '부가 기능'), ...extra.map(chip));
 }
 
 function canGo() {
@@ -673,6 +677,7 @@ function refresh() {
   renderOpts();
   state.onFilesInfo?.();
   refreshGo();
+  state.onPairRefresh?.();
   const has = state.files.length > 0;
   dz.classList.toggle('has', has);
   // 파일이 있을 때도 눌러서 더 추가할 수 있게 버튼을 남겨 둔다
@@ -835,16 +840,21 @@ goBtn.addEventListener('click', async () => {
   if (e.kind !== 'text' && state.files.some((f) => f.size > WARN_BIG) && !confirm('파일이 매우 커서 오래 걸리거나 브라우저가 멈출 수 있어요. 계속할까요?')) return;
   const opts = state.optsGet ? state.optsGet() : {};
   const files = [...state.files];
-  // 원본 길이를 이미 알면 불가능한 구간은 엔진을 불러오기 전에 막는다
+  // 원본 길이를 이미 알면 불가능한 구간을 파일마다 따져 본다.
+  // 모든 파일이 안 되면 엔진을 불러오기 전에 막고, 일부만 안 되면 나머지는 변환하고 안 되는 파일은 결과에 이유를 남긴다.
   if (MEDIA_KINDS.has(e.kind)) {
-    const durs = files.map((f) => info(f).dur).filter((d) => d > 0);
     const starts = opts.segments ? opts.segments.map((g) => g.start) : [opts.start];
-    for (let i = 0; i < starts.length; i++) {
-      const start = Number(String(starts[i] || '0').split(':').reduce((a, b) => a * 60 + Number(b), 0));
-      if (Number.isFinite(start) && durs.length === files.length && durs.some((d) => start >= d)) {
-        setMsg(`${starts.length > 1 ? `${i + 1}번째 구간의 ` : ''}시작 시간(${start}초)이 파일 길이(${Math.min(...durs).toFixed(1)}초)와 같거나 길어요. 위 목록의 길이 안에서 골라 주세요.`, true);
-        return;
-      }
+    const secs = starts.map((s) => Number(String(s || '0').split(':').reduce((a, b) => a * 60 + Number(b), 0)));
+    const bad = [];
+    for (const f of files) {
+      const d = info(f).dur;
+      if (!(d > 0)) continue;
+      const i = secs.findIndex((s) => Number.isFinite(s) && s >= d);
+      if (i >= 0) bad.push(`${f.name}: ${starts.length > 1 ? `${i + 1}번째 구간의 ` : ''}시작 시간(${secs[i]}초)이 파일 길이(${d.toFixed(1)}초)와 같거나 길어요.`);
+    }
+    if (bad.length && bad.length === files.length) {
+      setMsg(`${files.length > 1 ? '모든 파일에서 구간이 맞지 않아요. ' : ''}${bad.join(' ')} 위 목록의 길이 안에서 골라 주세요.`, true);
+      return;
     }
   }
   clearResults(); setMsg('');
@@ -1034,6 +1044,8 @@ if (pp) {
   const sel = { from: '', to: '' };
   const fromBtn = $('#ppFrom', pp), toBtn = $('#ppTo', pp), goPP = $('#ppGo', pp), resetBtn = $('#ppReset', pp), ppMsg = $('#ppMsg', pp);
   const clearBtn = { from: $('#ppFromX', pp), to: $('#ppToX', pp) };
+  const ppChoice = el('div', { class: 'ppchoice', hidden: true });
+  ppMsg.after(ppChoice);
   const dlg = el('dialog', { class: 'fmtdlg', 'aria-labelledby': 'fmtTitle' });
   document.body.append(dlg);
   const label = (x) => (x === 'text' ? '텍스트 붙여넣기' : nm(x));
@@ -1048,9 +1060,59 @@ if (pp) {
     const c = sel.from && sel.to ? entryFor(sel.from, sel.to, conversions) : null;
     goPP.disabled = !c;
     resetBtn.hidden = !sel.from && !sel.to;
-    ppMsg.textContent = c ? `${c.title} 화면으로 이동해요.` : sel.from || sel.to ? '반대쪽 형식도 골라 주세요. 바꿀 수 있는 형식만 보여요.' : '';
-    goPP.onclick = c ? () => { location.href = `${c.slug}/`; } : null;
+    ppChoice.replaceChildren(); ppChoice.hidden = true;
+    ppMsg.classList.remove('err');
+    const n = state.files.length;
+    ppMsg.textContent = !c ? (sel.from || sel.to ? '반대쪽 형식도 골라 주세요. 바꿀 수 있는 형식만 보여요.' : '')
+      : !n ? `${c.title} 화면으로 이동해요.`
+        : matchFor(c) ? `위에 올린 파일 ${n}개로 바로 ${c.title}을(를) 준비해요. 파일과 순서는 그대로예요.`
+          : `위에 올린 파일 ${n}개는 이 변환에 맞지 않아요. 누르면 이유와 선택지를 보여 드려요.`;
+    goPP.onclick = c ? () => applyPair(c) : null;
   };
+  // 위에 이미 올린 파일로 이 조합을 할 수 있으면, 그 변환 도구 (없으면 null)
+  const sameKey = (c) => conversions.filter((x) => keyOf(x) === keyOf(c));
+  function matchFor(c) {
+    if (!state.files.length || c.kind === 'text') return null;
+    const exts = [...new Set(state.files.map((f) => normExt(f.name)))];
+    return targetsFor(exts, conversions).find((x) => keyOf(x) === keyOf(c)) || null;
+  }
+  // 올린 파일이 없으면 전용 화면으로 이동. 있으면 파일을 버리지 않고 위 변환 화면에서 이어 간다.
+  function applyPair(c) {
+    if (!state.files.length) { location.href = `${c.slug}/`; return; }
+    if (state.busy) { ppMsg.textContent = '변환이 끝난 뒤에 바꿔 주세요.'; return; }
+    const m = matchFor(c);
+    if (m) {
+      state.entry = m;
+      clearResults(); setMsg(`${c.title}(으)로 맞췄어요. 올린 파일 ${state.files.length}개는 순서 그대로예요. "${m.goLabel}"을 눌러 주세요.`);
+      renderTargets(); renderFiles(); renderOpts(); refreshGo();
+      render();
+      goBtn.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
+      (goBtn.disabled ? targetsEl.querySelector('.chip.on') : goBtn)?.focus({ preventScroll: true });
+      return;
+    }
+    // 맞지 않으면 이유를 보여 주고, 파일은 사용자가 고를 때만 뺀다
+    const ok = new Set(sameKey(c).flatMap((x) => x.inputs));
+    const bad = c.kind === 'text' ? state.files : state.files.filter((f) => !ok.has(normExt(f.name)));
+    const good = state.files.filter((f) => !bad.includes(f));
+    const names = bad.slice(0, 3).map((f) => f.name).join(', ') + (bad.length > 3 ? ` 외 ${bad.length - 3}개` : '');
+    ppMsg.classList.add('err');
+    ppMsg.textContent = c.kind === 'text'
+      ? `${c.title}은(는) 파일 없이 글자를 붙여넣어 쓰는 기능이에요. 위에 올린 파일 ${state.files.length}개는 그대로 있어요.`
+      : bad.length
+        ? `${names}은(는) ${c.inputs.map(nm).join('·')} 파일이 아니라서 ${c.title}을(를) 할 수 없어요. 올린 파일은 그대로 있어요.`
+        : `올린 파일들을 한 번에 ${c.title}(으)로 바꿀 수 없어요. 올린 파일은 그대로 있어요.`;
+    const acts = [];
+    if (bad.length && good.length) acts.push(el('button', { type: 'button', class: 'pb wide', onclick: () => {
+      bad.forEach(forget);
+      state.files = good;
+      refresh();
+      applyPair(c);
+    } }, `맞지 않는 파일 ${bad.length}개 빼고 계속하기`));
+    acts.push(el('button', { type: 'button', class: 'pb wide', onclick: () => { location.href = `${c.slug}/`; } }, `올린 파일은 두고 ${c.title} 화면으로 이동`));
+    ppChoice.replaceChildren(...acts);
+    ppChoice.hidden = false;
+    acts[0].focus();
+  }
   const openPicker = (side) => {
     const other = sel[side === 'from' ? 'to' : 'from'];
     const groups = choicesFor(side, other, conversions);
@@ -1074,6 +1136,7 @@ if (pp) {
   clearBtn.from.addEventListener('click', () => { sel.from = ''; render(); fromBtn.focus(); });
   clearBtn.to.addEventListener('click', () => { sel.to = ''; render(); toBtn.focus(); });
   resetBtn.addEventListener('click', () => { sel.from = sel.to = ''; render(); fromBtn.focus(); });
+  state.onPairRefresh = render; // 위에서 파일을 올리거나 빼면 안내 문구를 다시 맞춘다
   render();
 }
 

@@ -1326,7 +1326,7 @@ export async function run(entry, ctx) {
       errors.push(m.startsWith(files[i].name) ? m : `${files[i].name}: ${m}`);
     }
   }
-  if (!out.length) throw new Error(errors.length > 1 ? `모든 파일이 실패했어요. ${errors[0]}` : errors[0]);
+  if (!out.length) throw new Error(errors.length > 1 ? `모든 파일이 실패했어요. ${errors.slice(0, 3).join(' / ')}${errors.length > 3 ? ` 외 ${errors.length - 3}개` : ''}` : errors[0]);
   out.errors = errors;
   return out;
 }

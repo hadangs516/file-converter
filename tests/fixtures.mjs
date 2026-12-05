@@ -39,6 +39,9 @@ export async function makeFixtures() {
   ff('-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
     '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', p('clip2s.mp4'));
   ff('-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25', '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', p('silent2s.mp4'));
+  // 길이가 다른 영상 일괄 컷 편집 확인용 (8초)
+  ff('-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=550:sample_rate=44100',
+    '-t', '8', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', p('clip8s.mp4'));
   ff('-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=44100', '-t', '3', '-c:a', 'libmp3lame', '-b:a', '128k', p('tone3s.mp3'));
   // 이미 아주 작은 영상: 다시 압축하면 커진다 → 원본 유지 확인용
   // (CRF 45 로 거칠게 만든 영상: 사이트 설정(CRF 30)으로 다시 만들면 약 2배로 커진다)
