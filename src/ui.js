@@ -350,7 +350,7 @@ function buildOpts(e) {
     num.addEventListener('input', check); unit.addEventListener('change', check);
     const def = e.targetKB ? 'size' : 'q';
     const show = (v) => { q.hidden = v !== 'q'; tbox.hidden = v !== 'size'; };
-    const m = seg([['q', '화질 지정'], ['size', '용량 지정']], def, show, '줄이는 방법');
+    const m = seg([['q', '화질 지정'], ['size', '용량 지정']], def, (v) => { show(v); refreshGo(); }, '줄이는 방법');
     show(def); check();
     optsEl.append(row('줄이는 방법', m.el), q, tbox,
       hint('결과는 JPG로 저장돼요. PNG·WebP의 투명한 배경은 흰색이 되니, 투명 배경이 필요하면 PNG → WebP 변환을 쓰세요. 1KB = 1,000바이트 기준이고, 이미 목표 이하인 파일은 원본 그대로 둬요.'));
@@ -526,11 +526,11 @@ async function renderJsonOpts() {
       (others.length ? `다른 배열 ${others.join(', ')}은(는) 넣지 않아요.` : '') + (state.files.length > 1 ? ' (첫 파일 기준)' : '');
   };
   if (shape.arrays.length > 1) {
-    const m = seg(shape.arrays.map((a) => [a.key, `${a.key} (${a.len}개)`]), arr, (v) => { arr = v; update(); invalidate(); }, '펼칠 배열');
+    const m = seg(shape.arrays.map((a) => [a.key, `${a.key} (${a.len}개)`]), arr, (v) => { arr = v; update(); invalidate(true); }, '펼칠 배열');
     box.append(row('펼칠 배열', m.el));
   }
   if (shape.outer.length) {
-    const m = seg([[true, '각 행에 넣기'], [false, '넣지 않기']], true, (v) => { outer = v; update(); invalidate(); }, '바깥 값');
+    const m = seg([[true, '각 행에 넣기'], [false, '넣지 않기']], true, (v) => { outer = v; update(); invalidate(true); }, '바깥 값');
     box.append(row('바깥 값', m.el));
   }
   update();
@@ -716,7 +716,7 @@ async function warnAnimated(list) {
 }
 
 function addFiles(fl) {
-  if (state.busy) return;
+  if (state.busy || job?.open || lightbox.open) return; // 저장 창·크게 보기 창이 열려 있으면 받지 않는다
   const incoming = [...fl].filter((f) => !f.name.startsWith('.'));
   if (!incoming.length) return;
   let restarted = 0;
@@ -765,7 +765,7 @@ async function filesFromDrop(dt) {
 }
 
 // ───────── 이벤트
-dz.addEventListener('click', (e) => { if (e.target.closest('button, li.fi')) return; fileInput.click(); });
+dz.addEventListener('click', (e) => { if (e.target.closest('button, li.fi, li.sortbar, #files')) return; fileInput.click(); });
 dz.addEventListener('keydown', (e) => { if (e.target === dz && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fileInput.click(); } });
 fileInput.addEventListener('change', () => { addFiles(fileInput.files); fileInput.value = ''; });
 let dragDepth = 0;
@@ -861,6 +861,7 @@ goBtn.addEventListener('click', async () => {
   const my = ++state.job;
   if (state.zombie) { // 취소한 이전 작업이 아직 정리 중이면 끝날 때까지 기다린다
     setBusy(true); openJob('work', '이전 작업을 멈추는 중'); J.cancel.hidden = true;
+    onStop = () => { state.job++; closeJob(); setBusy(false); refreshGo(); setMsg('취소했어요.'); };
     await state.zombie.catch(() => {});
     if (my !== state.job) return;
   }
@@ -927,9 +928,11 @@ function openSave(idxs) {
       el('div', { class: 'mbtns' }, close, saveBtn));
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
+      if (saveBtn.disabled) return;
+      saveBtn.disabled = true;
       const [name] = finalNames([r]);
       o.name = name; renderResultNames();
-      await saveBlob(o.blob, name);
+      try { await saveBlob(o.blob, name); } finally { saveBtn.disabled = false; }
       done(IN_ARTIFACT ? `${name} 저장을 요청했어요.` : `저장을 시작했어요. 브라우저 다운로드에서 ${name} 을(를) 확인해 주세요.`);
     });
     J.save.replaceChildren(form);
@@ -957,7 +960,9 @@ function openSave(idxs) {
     openJob('zip', 'ZIP 준비 중');
     J.msg.textContent = `${items.length}개 파일을 ZIP 하나로 묶는 중…`;
     const p = zipAll(items.map((o) => ({ name: o.name, blob: o.blob })));
-    onStop = () => { state.job++; closeJob(); setMsg('ZIP 만들기를 취소했어요. 결과 파일은 그대로 있어요.'); };
+    const leave = (ev) => { ev.preventDefault(); ev.returnValue = ''; };
+    window.addEventListener('beforeunload', leave);
+    onStop = () => { state.job++; window.removeEventListener('beforeunload', leave); closeJob(); setMsg('ZIP 만들기를 취소했어요. 결과 파일은 그대로 있어요.'); };
     try {
       const blob = await p;
       if (my !== state.job) return;
@@ -966,7 +971,7 @@ function openSave(idxs) {
     } catch (err) {
       if (my !== state.job) return;
       console.error(err); closeJob(); setMsg('ZIP 파일을 만들지 못했어요. 개별 파일로 저장해 주세요.', true);
-    }
+    } finally { window.removeEventListener('beforeunload', leave); }
   });
   allBtn.addEventListener('click', async () => {
     const names = finalNames(rs);

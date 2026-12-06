@@ -227,7 +227,7 @@ async function hCompress(entry, { files, opts, onProgress }) {
   const q = (opts?.quality ?? 70) / 100;
   // 목표 용량: 직접 넣은 바이트(targetBytes) 또는 정해진 목표(targetKB). 1KB = 1,000바이트
   const target = opts?.targetBytes > 0 ? Math.floor(opts.targetBytes) : opts?.targetKB ? targetBytes(opts.targetKB) : 0;
-  const label = opts?.targetLabel || (opts?.targetKB ? label : fmtBytes(target));
+  const label = opts?.targetLabel || (opts?.targetKB ? targetLabel(opts.targetKB) : fmtBytes(target));
   const out = [];
   for (let i = 0; i < files.length; i++) {
     checkCancel();
@@ -836,7 +836,7 @@ const VIDEO_OUT = () => ({ video: true });
 const hAudio = (e, ctx) => runFfmpeg(e, ctx, { args: ['-vn', ...A_ARGS[e.output]], expect: AUDIO_OUT });
 const hVidAudio = (e, ctx) => runFfmpeg(e, ctx, { args: ['-vn', ...A_ARGS[e.output]], expect: AUDIO_OUT });
 const hVideo = (e, ctx) => runFfmpeg(e, ctx, { args: V_ARGS[e.output], expect: VIDEO_OUT });
-const hVidMute = (e, ctx) => runFfmpeg(e, ctx, { args: ['-c:v', 'copy', '-an'], outExt: sameExt, suffix: '_mute', expect: () => ({ video: true, noAudio: true }) });
+const hVidMute = (e, ctx) => runFfmpeg(e, ctx, { args: ['-c:v', 'copy', '-an', '-sn'], outExt: sameExt, suffix: '_mute', expect: () => ({ video: true, noAudio: true }) });
 // 시작·끝 시간을 원본 길이와 맞춰 보고, 불가능한 구간이면 변환 전에 멈춘다
 function checkRange(start, end, dur) {
   if (dur == null || !(dur > 0)) return { end, note: '' };
@@ -862,7 +862,7 @@ const VC = { msg: { h: 480, crf: 30, ab: '96k' }, normal: { h: 720, crf: 26, ab:
 async function hVidCompress(e, ctx) {
   const p = VC[ctx.opts?.preset] || VC.msg;
   const out = await runFfmpeg(e, ctx, {
-    args: ['-vf', `scale=-2:'min(${p.h},ih)'`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(p.crf), '-pix_fmt', 'yuv420p',
+    args: ['-vf', `scale=-2:'trunc(min(${p.h},ih)/2)*2'`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(p.crf), '-pix_fmt', 'yuv420p',
       '-c:a', 'aac', '-b:a', p.ab, '-movflags', '+faststart'],
     outExt: () => 'mp4', suffix: '_compressed', expect: VIDEO_OUT,
   });
@@ -1356,3 +1356,69 @@ export async function zipAll(items) {
   items.forEach((it, i) => zip.file(names[i], it.blob));
   return zip.generateAsync({ type: 'blob' });
 }
+
+// ── 회전·반전·흑백 (옵션 없음: 변환 목록의 transform 값으로 정한다)
+// 사진: 원래 형식 유지 (JPG→JPG, PNG→PNG, WebP→WebP, 그 밖(HEIC 등)→JPG). EXIF 방향은 decodeImage 가 이미 반영한다.
+async function hImgTransform(entry, { files, onProgress }) {
+  const t = entry.transform;
+  const out = [];
+  for (let i = 0; i < files.length; i++) {
+    checkCancel();
+    onProgress?.(i / files.length, `${i + 1}/${files.length} 처리 중`);
+    const ext = normExt(files[i].name);
+    const to = ['jpg', 'png', 'webp'].includes(ext) ? ext : 'jpg';
+    const src = await decodeImage(files[i], to === 'jpg' ? '#ffffff' : null);
+    const turn = t === 'right' || t === 'left';
+    const c = document.createElement('canvas');
+    c.width = turn ? src.height : src.width;
+    c.height = turn ? src.width : src.height;
+    const g = c.getContext('2d');
+    if (to === 'jpg') { g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); }
+    g.translate(c.width / 2, c.height / 2);
+    if (t === 'right') g.rotate(Math.PI / 2);
+    else if (t === 'left') g.rotate(-Math.PI / 2);
+    else if (t === '180') g.rotate(Math.PI);
+    else if (t === 'flip') g.scale(-1, 1);
+    if (t === 'gray') g.filter = 'grayscale(1)';
+    g.drawImage(src, -src.width / 2, -src.height / 2);
+    if (t === 'gray' && g.filter !== 'grayscale(1)') {
+      // filter 를 지원하지 않는 브라우저(Safari)는 픽셀을 직접 바꾼다
+      const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+      for (let k = 0; k < p.length; k += 4) { const y = 0.299 * p[k] + 0.587 * p[k + 1] + 0.114 * p[k + 2]; p[k] = p[k + 1] = p[k + 2] = y; }
+      g.putImageData(d, 0, 0);
+    }
+    const blob = await canvasToBlob(c, MIME[to], 0.92);
+    out.push({ name: `${baseName(files[i].name)}${entry.suffix || ''}.${to}`, blob });
+  }
+  return out;
+}
+// PDF: 모든 쪽을 같은 방향으로 돌린다 (기존 회전값에 더함)
+async function hPdfRotate(entry, { files, onProgress }) {
+  const { PDFDocument, degrees } = await pdfLib();
+  const delta = entry.delta || 90;
+  const out = [];
+  for (const f of files) {
+    checkCancel();
+    const doc = await loadPdf(PDFDocument, f);
+    for (const page of doc.getPages()) {
+      const cur = page.getRotation().angle || 0;
+      page.setRotation(degrees((((cur + delta) % 360) + 360) % 360));
+    }
+    onProgress?.(0.9, '저장하는 중');
+    out.push({ name: `${baseName(f.name)}_회전.pdf`, blob: new Blob([await doc.save()], { type: PDF_MIME }) });
+  }
+  return out;
+}
+// 영상: transpose=1 (오른쪽 90°), transpose=2 (왼쪽 90°)
+function hVidRotate(e, ctx) {
+  const tr = e.transform === 'left' ? 'transpose=2' : 'transpose=1';
+  return runFfmpeg(e, ctx, {
+    args: ['-vf', `${tr},scale=trunc(iw/2)*2:trunc(ih/2)*2`, '-metadata:s:v:0', 'rotate=0',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart'],
+    expect: () => ({ video: true }), suffix: '_회전',
+  });
+}
+handlers.imgtransform = hImgTransform;
+handlers.pdfrotate = hPdfRotate;
+handlers.vidrotate = hVidRotate;
+PERFILE.add('imgtransform'); PERFILE.add('pdfrotate'); PERFILE.add('vidrotate');

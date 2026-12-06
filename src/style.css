@@ -130,6 +130,12 @@ ul.files.sorting li.fi:not(.dragging) { transition: transform .15s ease; }
 li.sortbar { gap: 6px; border-bottom: 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .privacy { margin: 10px 0 0; font-size: 12px; color: var(--sub); text-align: center; }
+.privacy b { display: block; font-size: 14px; color: var(--ok); font-weight: 700; }
+.privacy .pvnote { display: block; margin-top: 2px; }
+#dropzone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ppbox:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 420px) { .seglist li.seg { flex-wrap: wrap; } }
+@media (prefers-color-scheme: dark) { .fbstatus.warn { color: #e3b341; } }
 
 /* PDF 쪽 그리드 */
 .pgrid { margin-top: 12px; }
@@ -172,6 +178,8 @@ button.again:hover { border-color: var(--accent); color: var(--accent); }
   input, select, textarea, .tin { font-size: 16px; }
   details.paste summary { padding: 12px 0; }
   .pctl .pb { min-height: 40px; min-width: 40px; }
+  .other, .lbclose, .linkbtn, button.again, a.dl, button.dl { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  footer a { display: inline-block; padding: 10px 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; animation: none !important; }

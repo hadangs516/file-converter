@@ -124,7 +124,7 @@ const dropzone = (accept, multi) => `<div id="dropzone" tabindex="0" role="butto
 </div>
 <input type="file" id="file" hidden ${multi ? 'multiple' : ''} ${accept ? `accept="${accept}"` : ''}>
 ${privacyLine}`;
-const privacyLine = '<p class="privacy">파일은 서버로 올라가지 않고 이 브라우저 안에서 변환돼요. 오른쪽 아래 ✉ 의견 보내기는 적은 글만 따로 전송돼요.</p>';
+const privacyLine = '<p class="privacy"><b><span aria-hidden="true">🔒</span> 파일은 내 기기(브라우저) 안에서만 처리돼요. 서버로 올라가지 않아요.</b><span class="pvnote">오른쪽 아래 ✉ 의견 보내기는 적은 글만 따로 전송돼요.</span></p>';
 
 const toolTail = `<div id="targets"></div>
 <div id="opts"></div>
@@ -382,10 +382,14 @@ ${fbScript(p)}
 }
 
 // ── 소개 / 개인정보처리방침
+const DOC_DESC = {
+  about: `${cfg.siteName}는 이미지·PDF·영상·오디오·문서를 설치·가입 없이 브라우저에서 바로 바꾸는 무료 변환기예요. 파일은 서버로 올라가지 않아요.`,
+  privacy: `${cfg.siteName} 개인정보처리방침 - 회원가입이 없고, 변환하는 파일은 내 브라우저 안에서만 처리되며 서버로 전송·저장되지 않아요.`,
+};
 function docPage(slug, title, inner) {
   const p = '../';
   const url = `${BASE}/${slug}/`;
-  w(`${slug}/index.html`, head({ title: `${title} | ${cfg.siteName}`, desc: `${cfg.siteName} ${title}`, url, p }) +
+  w(`${slug}/index.html`, head({ title: `${title} | ${cfg.siteName}`, desc: DOC_DESC[slug] || `${cfg.siteName} ${title}`, url, p }) +
     `\n<body data-slug="${slug}">\n${draftBar()}\n${header(p, true)}\n<main class="wrap doc"><h1>${title}</h1>\n${inner}\n</main>\n${footer(p)}\n${fbScript(p)}\n</body>\n</html>`);
 }
 docPage('about', '소개', `<p>${SITE}는 이미지, PDF, 오디오, 영상, 문서 파일을 설치나 가입 없이 브라우저에서 바로 변환·편집할 수 있는 무료 도구입니다.</p>

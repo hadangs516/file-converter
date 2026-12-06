@@ -64,6 +64,10 @@ add({ slug: 'pdf-to-txt', kind: 'pdftext', inputs: ['pdf'], output: 'txt', group
   title: 'PDF 텍스트 추출 (TXT 변환)', verb: '추출', chip: '텍스트 추출' });
 add({ slug: 'pdf-compress', kind: 'pdfcompress', inputs: ['pdf'], output: 'pdf', group: 'PDF',
   title: 'PDF 용량 줄이기 (압축)', verb: '압축', chip: '용량 줄이기' });
+for (const [slug, delta, title, chip] of [['pdf-rotate-right', 90, 'PDF 회전 (오른쪽 90도)', '오른쪽 회전'],
+  ['pdf-rotate-left', 270, 'PDF 회전 (왼쪽 90도)', '왼쪽 회전'], ['pdf-rotate-180', 180, 'PDF 회전 (180도)', '180도 회전']]) {
+  add({ slug, kind: 'pdfrotate', delta, inputs: ['pdf'], output: 'pdf', group: 'PDF', title, verb: '회전', chip });
+}
 add({ slug: 'pdf-page-numbers', kind: 'pdfnum', inputs: ['pdf'], output: 'pdf', group: 'PDF',
   title: 'PDF 페이지 번호 넣기', verb: '번호 넣기', chip: '페이지 번호' });
 add({ slug: 'pdf-watermark', kind: 'pdfmark', inputs: ['pdf'], output: 'pdf', group: 'PDF',
@@ -83,6 +87,16 @@ add({ slug: 'exif-remove', kind: 'exif', inputs: PHOTO, output: 'jpg', group: '�
   title: '사진 위치정보(EXIF) 지우기', verb: '정보 지우기', label: '사진', chip: '위치정보 지우기' });
 add({ slug: 'image-merge', kind: 'stitch', inputs: PHOTO, output: 'jpg', group: '이미지', multi: true,
   title: '이미지 이어붙이기', verb: '이어붙이기', label: '이미지', chip: '이어붙이기' });
+// 회전·반전·흑백: 결과는 원래 형식(JPG·PNG·WebP), HEIC 는 JPG
+for (const [slug, transform, title, chip, suffix] of [
+  ['image-rotate-right', 'right', '사진 오른쪽으로 90도 회전', '오른쪽 회전', '_회전'],
+  ['image-rotate-left', 'left', '사진 왼쪽으로 90도 회전', '왼쪽 회전', '_회전'],
+  ['image-rotate-180', '180', '사진 180도 회전 (위아래 뒤집기)', '180도 회전', '_회전'],
+  ['image-flip', 'flip', '사진 좌우 반전 (좌우 뒤집기)', '좌우 뒤집기', '_반전'],
+  ['image-grayscale', 'gray', '사진 흑백으로 바꾸기', '흑백으로', '_흑백'],
+]) {
+  add({ slug, kind: 'imgtransform', transform, suffix, inputs: PHOTO, output: 'jpg', group: '이미지', title, verb: transform === 'gray' ? '흑백 변환' : transform === 'flip' ? '반전' : '회전', label: '사진', chip });
+}
 for (const from of ['png', 'jpg', 'svg']) {
   add({ slug: `${from}-to-ico`, kind: 'ico', inputs: [from], output: 'ico', group: '이미지' });
 }
@@ -123,6 +137,11 @@ add({ slug: 'video-trim', kind: 'trim', inputs: VIDEO_IN, output: 'mp4', group: 
 add({ slug: 'video-mute', kind: 'vidmute', inputs: VIDEO_IN, output: 'mp4', group: '영상',
   title: '동영상 소리 없애기', verb: '소리 없애기', label: '영상', chip: '소리 없애기' });
 
+add({ slug: 'video-rotate-right', kind: 'vidrotate', transform: 'right', inputs: VIDEO_IN, output: 'mp4', group: '영상',
+  title: '동영상 회전 (오른쪽 90도)', verb: '회전', label: '영상', chip: '오른쪽 회전' });
+add({ slug: 'video-rotate-left', kind: 'vidrotate', transform: 'left', inputs: VIDEO_IN, output: 'mp4', group: '영상',
+  title: '동영상 회전 (왼쪽 90도)', verb: '회전', label: '영상', chip: '왼쪽 회전' });
+
 // ── 데이터/문서
 for (const [from, to] of [['csv', 'json'], ['json', 'csv'], ['csv', 'xlsx'], ['xlsx', 'csv'], ['xlsx', 'json'],
   ['json', 'xlsx'], ['xls', 'xlsx'], ['xls', 'csv'], ['xlsx', 'html'], ['csv', 'html']]) {
@@ -143,7 +162,7 @@ const n = (x) => NAMES[x] || x.toUpperCase();
 
 // 여러 파일을 한 번에 올릴 수 있는 종류 (PDF 나누기·페이지 정리는 파일 하나씩)
 const MULTI = new Set(['image', 'imgpdf', 'pdfimg', 'compress', 'resize', 'exif', 'ico', 'stitch', 'pdfmerge', 'pdfcompress',
-  'pdfnum', 'pdfmark', 'pdftext', 'audio', 'vidaudio', 'video', 'vidgif', 'vidcompress', 'trim', 'vidmute', 'data', 'docx', 'hwpx', 'encoding']);
+  'pdfnum', 'pdfmark', 'pdftext', 'imgtransform', 'pdfrotate', 'vidrotate', 'audio', 'vidaudio', 'video', 'vidgif', 'vidcompress', 'trim', 'vidmute', 'data', 'docx', 'hwpx', 'encoding']);
 
 export const conversions = list.map((e) => {
   const fromName = e.label || (e.inputs.length === 1 ? n(e.inputs[0]) : '파일');
