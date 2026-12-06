@@ -253,6 +253,8 @@ const KIND_USE = {
   video: '기기에서 재생이 안 되는 영상 형식을 바꿀 때', audio: '플레이어에서 재생이 안 되는 음악 형식을 바꿀 때',
   data: '엑셀·표 데이터를 다른 프로그램에서 쓰려고 바꿀 때', docx: '워드 문서의 내용만 꺼내 쓰고 싶을 때', hwpx: '한글 문서의 글자만 텍스트로 꺼내고 싶을 때',
   text: '긴 글을 PDF나 이미지로 저장하고 싶을 때',
+  imgtransform: '사진을 흑백으로 바꾸고 싶을 때', pdfrotate: '스캔한 PDF가 옆으로 누워 있거나 거꾸로 되어 있을 때',
+  vidrotate: '휴대폰으로 찍은 영상이 옆으로 누워서 재생될 때',
 };
 function descFor(c) {
   const use = c.kind === 'image' ? (USE[c.inputs[0]] || '파일 형식을 바꿀 때') : (KIND_USE[c.kind] || USE[c.inputs[0]] || '파일 형식을 바꿀 때');

@@ -336,3 +336,8 @@ body.has-fab footer { padding-bottom: 64px; }
 [data-clean="1"] .draftbar { display: none !important; }
 @media (max-width: 640px) { .draftbar { align-items: flex-start; } .dmsg { font-size: 12px; } }
 footer .draft { max-width: 560px; margin: 14px auto 0; }
+button.x.xtxt { font-size: 13px; padding: 4px 8px; }
+/* 팝업(형식 고르기·진행·크게 보기)이 열려 있는 동안 뒤 화면은 스크롤되지 않게 한다. 닫으면 스크롤 위치 그대로 돌아온다. */
+html:has(dialog[open]) { overflow: hidden; scrollbar-gutter: stable; }
+dialog { overscroll-behavior: contain; }
+.fmtdlg { overflow-y: auto; overscroll-behavior: contain; }

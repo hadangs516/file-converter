@@ -87,16 +87,9 @@ add({ slug: 'exif-remove', kind: 'exif', inputs: PHOTO, output: 'jpg', group: '�
   title: '사진 위치정보(EXIF) 지우기', verb: '정보 지우기', label: '사진', chip: '위치정보 지우기' });
 add({ slug: 'image-merge', kind: 'stitch', inputs: PHOTO, output: 'jpg', group: '이미지', multi: true,
   title: '이미지 이어붙이기', verb: '이어붙이기', label: '이미지', chip: '이어붙이기' });
-// 회전·반전·흑백: 결과는 원래 형식(JPG·PNG·WebP), HEIC 는 JPG
-for (const [slug, transform, title, chip, suffix] of [
-  ['image-rotate-right', 'right', '사진 오른쪽으로 90도 회전', '오른쪽 회전', '_회전'],
-  ['image-rotate-left', 'left', '사진 왼쪽으로 90도 회전', '왼쪽 회전', '_회전'],
-  ['image-rotate-180', '180', '사진 180도 회전 (위아래 뒤집기)', '180도 회전', '_회전'],
-  ['image-flip', 'flip', '사진 좌우 반전 (좌우 뒤집기)', '좌우 뒤집기', '_반전'],
-  ['image-grayscale', 'gray', '사진 흑백으로 바꾸기', '흑백으로', '_흑백'],
-]) {
-  add({ slug, kind: 'imgtransform', transform, suffix, inputs: PHOTO, output: 'jpg', group: '이미지', title, verb: transform === 'gray' ? '흑백 변환' : transform === 'flip' ? '반전' : '회전', label: '사진', chip });
-}
+// 흑백: 결과는 원래 형식(JPG·PNG·WebP), HEIC 는 JPG (사진 회전·반전은 갤러리 기본 기능이라 넣지 않음)
+add({ slug: 'image-grayscale', kind: 'imgtransform', transform: 'gray', suffix: '_흑백', inputs: PHOTO, output: 'jpg', group: '이미지',
+  title: '사진 흑백으로 바꾸기', verb: '흑백 변환', label: '사진', chip: '흑백으로' });
 for (const from of ['png', 'jpg', 'svg']) {
   add({ slug: `${from}-to-ico`, kind: 'ico', inputs: [from], output: 'ico', group: '이미지' });
 }

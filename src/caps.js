@@ -18,8 +18,10 @@ const IMG_IN = ['heic', 'jpg', 'png', 'webp', 'avif', 'gif', 'bmp', 'tiff', 'svg
 export const inputsOf = (c) => c.pageInputs || c.inputs;
 
 // 업로드한 파일 확장자들 → 가능한 변환 (같은 종류·결과는 하나만)
+// 같은 종류·결과는 하나로 보되, 회전처럼 방향만 다른 도구(delta·transform)는 따로 센다
+export const keyOf = (c) => `${c.kind}:${c.output}:${c.delta || c.transform || ''}`;
 export function targetsFor(exts, list) {
-  const key = (c) => `${c.kind}:${c.output}`;
+  const key = keyOf;
   const seen = new Set(), out = [];
   const add = (c) => { if (c && !seen.has(key(c))) { seen.add(key(c)); out.push(c); } };
   // 사진 폴더처럼 이미지 종류가 섞여 있으면 이미지끼리의 변환도 보여준다

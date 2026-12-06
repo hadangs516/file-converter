@@ -463,6 +463,7 @@ async function hPdfImg(entry, { files, onProgress }) {
   const out = [];
   for (const f of files) {
     const pdf = await openPdfjs(f);
+try {
     for (let p = 1; p <= pdf.numPages; p++) {
       checkCancel();
       onProgress?.((p - 1) / pdf.numPages, `${p}/${pdf.numPages} 페이지 변환 중`);
@@ -478,7 +479,7 @@ async function hPdfImg(entry, { files, onProgress }) {
       out.push({ name: `${nm}.${to}`, blob: await canvasToBlob(c, MIME[to], 0.92) });
       c.width = c.height = 0;
     }
-    closePdf(pdf);
+    } finally { closePdf(pdf); }
   }
   return out;
 }
@@ -579,6 +580,7 @@ async function hPdfCompress(entry, { files, opts, onProgress }) {
   const out = [];
   for (const f of files) {
     const pdf = await openPdfjs(f);
+try {
     const doc = await PDFDocument.create();
     for (let p = 1; p <= pdf.numPages; p++) {
       checkCancel();
@@ -596,7 +598,7 @@ async function hPdfCompress(entry, { files, opts, onProgress }) {
       const img = await doc.embedJpg(new Uint8Array(await jpg.arrayBuffer()));
       doc.addPage([v1.width, v1.height]).drawImage(img, { x: 0, y: 0, width: v1.width, height: v1.height });
     }
-    closePdf(pdf);
+    } finally { closePdf(pdf); }
     const blob = new Blob([await doc.save()], { type: PDF_MIME });
     if (blob.size >= f.size) out.push({ name: f.name, blob: f, note: '이미 충분히 작아서 원본 그대로예요.' });
     else out.push({ name: `${baseName(f.name)}_compressed.pdf`, blob });
@@ -702,6 +704,7 @@ async function hPdfMark(entry, { files, opts, onProgress }) {
 
 // ───────── 오디오/영상 (ffmpeg.wasm)
 let ffmpegPromise = null;
+const coreUrls = {};
 let ffmpegProgress = null;
 async function getFFmpeg() {
   if (!ffmpegPromise) {
@@ -711,11 +714,12 @@ async function getFFmpeg() {
       ff.on('progress', ({ progress }) => ffmpegProgress?.(Math.min(1, Math.max(0, progress))));
       // 한 곳이 막혀 있으면 다른 곳에서 받는다
       const toBlobURL = async (file, type) => {
+        if (coreUrls[file]) return coreUrls[file]; // 취소·오류 뒤 엔진을 다시 만들어도 32MB 를 또 받지 않는다
         let last;
         for (const base of FFMPEG_CORES) {
           try {
             const r = await fetch(`${base}/${file}`);
-            if (r.ok) return URL.createObjectURL(new Blob([await r.arrayBuffer()], { type }));
+            if (r.ok) return (coreUrls[file] = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type })));
             last = new Error('status ' + r.status);
           } catch (e) { last = e; }
         }
@@ -847,8 +851,8 @@ function checkRange(start, end, dur) {
 function hVidGif(e, ctx) {
   const o = ctx.opts || {};
   const w = o.width || 480, fps = o.fps || 12;
-  const start = parseTime(o.start) || 0, len = parseTime(o.len) || 15;
-  if (!(len > 0)) throw new Error('길이는 0초보다 커야 해요.');
+  const start = parseTime(o.start) || 0, lenIn = parseTime(o.len), len = lenIn ?? 15;
+  if (!(len > 0)) throw new Error('GIF 길이는 0초보다 커야 해요. 1 이상의 초(예: 5)를 넣어 주세요.');
   const vf = ['-vf', `fps=${fps},scale='min(${w},iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`, '-loop', '0'];
   return runFfmpeg(e, ctx, {
     expect: VIDEO_OUT,
@@ -953,7 +957,7 @@ async function trimOne(e, ctx, start, end0, precise) {
       return {
         duration: info.duration, want: end != null ? end - start : (info.duration ? info.duration - start : null), note: r.note,
         preIn: start > 0 ? ['-ss', String(start)] : [],
-        args: [...(end != null ? ['-t', String(end - start)] : []), ...(precise ? reenc(f) : ['-c', 'copy', '-avoid_negative_ts', 'make_zero'])],
+        args: [...(isVideo(f) ? [] : ['-vn']), ...(end != null ? ['-t', String(end - start)] : []), ...(precise ? reenc(f) : ['-c', 'copy', '-avoid_negative_ts', 'make_zero'])], // 오디오는 앨범 그림을 빼야 정밀 자르기가 실패하지 않는다
       };
     },
   });
@@ -1183,6 +1187,7 @@ async function hPdfText(entry, { files, onProgress }) {
   const out = [];
   for (const f of files) {
     const pdf = await openPdfjs(f);
+try {
     const pages = [];
     for (let p = 1; p <= pdf.numPages; p++) {
       checkCancel();
@@ -1190,7 +1195,7 @@ async function hPdfText(entry, { files, onProgress }) {
       const tc = await (await pdf.getPage(p)).getTextContent();
       pages.push(tc.items.map((it) => it.str + (it.hasEOL ? '\n' : '')).join('').replace(/[ \t]+\n/g, '\n').trim());
     }
-    closePdf(pdf);
+    } finally { closePdf(pdf); }
     const text = pages.join('\n\n');
     if (!text.trim()) throw new Error(`${f.name}: 글자를 찾지 못했어요. 스캔한 이미지로 된 PDF는 글자 추출이 안 돼요.`);
     out.push({ name: `${baseName(f.name)}.txt`, blob: new Blob([text], { type: 'text/plain;charset=utf-8' }) });
@@ -1357,10 +1362,9 @@ export async function zipAll(items) {
   return zip.generateAsync({ type: 'blob' });
 }
 
-// ── 회전·반전·흑백 (옵션 없음: 변환 목록의 transform 값으로 정한다)
-// 사진: 원래 형식 유지 (JPG→JPG, PNG→PNG, WebP→WebP, 그 밖(HEIC 등)→JPG). EXIF 방향은 decodeImage 가 이미 반영한다.
+// ── 흑백 (옵션 없음). 원래 형식 유지 (JPG→JPG, PNG→PNG, WebP→WebP, 그 밖(HEIC 등)→JPG). EXIF 방향은 decodeImage 가 이미 반영한다.
+// 브라우저별 canvas filter 지원 차이를 피하려고 픽셀을 직접 바꾼다.
 async function hImgTransform(entry, { files, onProgress }) {
-  const t = entry.transform;
   const out = [];
   for (let i = 0; i < files.length; i++) {
     checkCancel();
@@ -1368,25 +1372,14 @@ async function hImgTransform(entry, { files, onProgress }) {
     const ext = normExt(files[i].name);
     const to = ['jpg', 'png', 'webp'].includes(ext) ? ext : 'jpg';
     const src = await decodeImage(files[i], to === 'jpg' ? '#ffffff' : null);
-    const turn = t === 'right' || t === 'left';
     const c = document.createElement('canvas');
-    c.width = turn ? src.height : src.width;
-    c.height = turn ? src.width : src.height;
+    c.width = src.width; c.height = src.height;
     const g = c.getContext('2d');
     if (to === 'jpg') { g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); }
-    g.translate(c.width / 2, c.height / 2);
-    if (t === 'right') g.rotate(Math.PI / 2);
-    else if (t === 'left') g.rotate(-Math.PI / 2);
-    else if (t === '180') g.rotate(Math.PI);
-    else if (t === 'flip') g.scale(-1, 1);
-    if (t === 'gray') g.filter = 'grayscale(1)';
-    g.drawImage(src, -src.width / 2, -src.height / 2);
-    if (t === 'gray' && g.filter !== 'grayscale(1)') {
-      // filter 를 지원하지 않는 브라우저(Safari)는 픽셀을 직접 바꾼다
-      const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
-      for (let k = 0; k < p.length; k += 4) { const y = 0.299 * p[k] + 0.587 * p[k + 1] + 0.114 * p[k + 2]; p[k] = p[k + 1] = p[k + 2] = y; }
-      g.putImageData(d, 0, 0);
-    }
+    g.drawImage(src, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+    for (let k = 0; k < p.length; k += 4) { const y = 0.299 * p[k] + 0.587 * p[k + 1] + 0.114 * p[k + 2]; p[k] = p[k + 1] = p[k + 2] = y; }
+    g.putImageData(d, 0, 0);
     const blob = await canvasToBlob(c, MIME[to], 0.92);
     out.push({ name: `${baseName(files[i].name)}${entry.suffix || ''}.${to}`, blob });
   }

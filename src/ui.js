@@ -1,6 +1,6 @@
 import { conversions as ALL, NAMES } from './registry.js';
 import { run, normExt, zipAll, cancelRun, gifFrames, uniqueNames, safeBase, readJsonShape } from './engine.js';
-import { targetsFor, inputsOf, choicesFor, entryFor, FORMAT_KINDS } from './caps.js';
+import { targetsFor, keyOf, inputsOf, choicesFor, entryFor, FORMAT_KINDS } from './caps.js';
 
 // Claude 아티팩트 안에서 열린 미리보기에서는 외부 CDN(영상·오디오 엔진)을 받을 수 없고, 저장은 아티팩트의 저장 기능으로 해야 한다
 const IN_ARTIFACT = typeof window !== 'undefined' && !!window.claude?.use;
@@ -36,7 +36,6 @@ const ORDERED = new Set(['pdfmerge', 'imgpdf', 'stitch']); // 파일 순서가 �
 const MIN_FILES = { pdfmerge: 2, stitch: 2 };
 const SIZE_KINDS = new Set(['compress', 'resize', 'pdfcompress', 'vidcompress']); // 용량 변화를 보여줄 종류
 const MEDIA_KINDS = new Set(['trim', 'vidgif']); // 원본 길이를 보여 줄 종류
-const keyOf = (c) => `${c.kind}:${c.output}`;
 const NATIVE_IMG = new Set(['jpg', 'png', 'webp', 'gif', 'bmp', 'avif', 'svg', 'ico']); // 브라우저가 그대로 그릴 수 있는 이미지
 
 const slug = document.body.dataset.slug;
@@ -96,7 +95,7 @@ function loadDuration(f) {
     const url = URL.createObjectURL(f);
     let t;
     const done = (v) => { clearTimeout(t); URL.revokeObjectURL(url); me.removeAttribute('src'); m.dur = v; res(v); };
-    t = setTimeout(() => done(null), 5000);
+    t = setTimeout(() => done(null), 15000); // 처음 영상을 열 때 브라우저가 느리게 시작하는 경우가 있어 넉넉히
     me.preload = 'metadata';
     me.onloadedmetadata = () => done(Number.isFinite(me.duration) && me.duration > 0 ? me.duration : null);
     me.onerror = () => done(null);
@@ -288,15 +287,21 @@ function openLightbox(f, from) {
 }
 
 // ───────── 옵션 컨트롤
-function seg(items, def, onchange, label) {
+// mem=true 면 이 도구에서 마지막에 고른 값을 이 브라우저에 기억해 다음에 그 값으로 시작한다 (파일은 저장하지 않는다)
+function seg(items, def, onchange, label, mem) {
+  const memKey = mem ? `mfc:${state.entry?.kind || ''}:${label}` : '';
+  if (memKey) { try { const sv = JSON.parse(localStorage.getItem(memKey)); if (items.some(([v]) => v === sv)) def = sv; } catch { /* 저장소를 못 쓰면 기본값 */ } }
   let val = def;
   const wrap = el('div', { class: 'seg', role: 'group', 'aria-label': label });
   const btns = items.map(([v, text]) => {
     const b = el('button', { type: 'button', class: 'segb' + (v === def ? ' on' : ''), 'aria-pressed': String(v === def) }, text);
     b.addEventListener('click', () => {
+      if (v === val) return; // 같은 값을 다시 눌러도 결과를 지우지 않는다
       val = v;
+      if (memKey) { try { localStorage.setItem(memKey, JSON.stringify(v)); } catch { /* 무시 */ } }
       btns.forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
       onchange?.(v);
+      invalidate(true); renderPreview(); // 값이 실제로 바뀐 경우에만 (같은 값을 다시 누르면 위에서 이미 빠져나간다)
     });
     return b;
   });
@@ -309,7 +314,7 @@ const hint = (t) => el('p', { class: 'ohint' }, t);
 
 function renderOpts() {
   const e = state.entry;
-  const key = e ? `${e.kind}:${e.mode || ''}:${e.targetKB || ''}:${e.inputs.join('')}:${e.output}` : '';
+  const key = e ? `${e.kind}:${e.mode || ''}:${e.targetKB || ''}:${e.delta || e.transform || ''}:${e.inputs.join('')}:${e.output}` : '';
   if (key !== state.optsKey) { // 같은 도구면 사용자가 고른 옵션을 그대로 둔다
     state.optsKey = key;
     optsEl.replaceChildren();
@@ -393,17 +398,19 @@ function buildOpts(e) {
     const imgName = el('span', { class: 'fs' }, '');
     const pick = el('input', { type: 'file', accept: 'image/*', hidden: true });
     const pickBtn = el('button', { type: 'button', class: 'pb wide', onclick: () => pick.click() }, '이미지로 넣기');
-    pick.addEventListener('change', () => { img = pick.files[0] || null; imgName.textContent = img ? img.name : ''; text.disabled = !!img; });
-    const op = seg([[0.2, '연하게'], [0.35, '보통'], [0.55, '진하게']], 0.35, null, '진하기');
-    const lay = seg([['diag', '가운데 대각선'], ['tile', '전체에 반복']], 'diag', null, '배치');
-    optsEl.append(row('글자', text, pickBtn, imgName, pick), row('진하기', op.el), row('배치', lay.el));
+    const imgX = el('button', { type: 'button', class: 'x xtxt', hidden: true, 'aria-label': '넣은 이미지 빼기', title: '이미지 빼기' }, '× 이미지 빼기');
+    pick.addEventListener('change', () => { img = pick.files[0] || null; imgName.textContent = img ? img.name : ''; text.disabled = !!img; imgX.hidden = !img; invalidate(true); });
+    imgX.addEventListener('click', () => { img = null; pick.value = ''; imgName.textContent = ''; text.disabled = false; imgX.hidden = true; invalidate(true); text.focus(); });
+    const op = seg([[0.2, '연하게'], [0.35, '보통'], [0.55, '진하게']], 0.35, null, '진하기', true);
+    const lay = seg([['diag', '가운데 대각선'], ['tile', '전체에 반복']], 'diag', null, '배치', true);
+    optsEl.append(row('글자', text, pickBtn, imgName, imgX, pick), row('진하기', op.el), row('배치', lay.el));
     set(() => ({ text: text.value, image: img, opacity: op.get(), layout: lay.get() }));
   } else if (k === 'pdfcompress') {
     const m = seg([['small', '많이 줄이기'], ['normal', '보통'], ['high', '화질 유지']], 'normal', null, '줄이는 정도');
     optsEl.append(row('줄이는 정도', m.el), hint('글자를 드래그해서 복사하는 기능은 없어지지만 용량이 크게 줄어요.'));
     set(() => ({ preset: m.get() }));
   } else if (k === 'vidcompress') {
-    const m = seg([['msg', '카톡·메신저용'], ['normal', '화질 우선'], ['small', '최대한 작게']], 'msg', null, '용도');
+    const m = seg([['msg', '카톡·메신저용'], ['normal', '화질 우선'], ['small', '최대한 작게']], 'msg', null, '용도', true);
     optsEl.append(row('용도', m.el), hint('영상은 시간이 걸려요. 길이가 긴 영상은 기기에 따라 몇 분 걸릴 수 있어요. 줄여도 오히려 커지면 원본을 그대로 돌려드려요.'));
     set(() => ({ preset: m.get() }));
   } else if (k === 'trim') {
@@ -422,13 +429,22 @@ function buildOpts(e) {
       preciseLbl.title = many ? '구간이 2개 이상이면 항상 정확하게 잘라요' : '';
       preciseLbl.classList.toggle('dim', many);
       const dur = state.files.length === 1 ? info(state.files[0]).dur : null;
-      let total = 0, ok = true;
-      for (const g of segs) {
-        const a = toSec(g.s.value) ?? 0, b = toSec(g.e.value) ?? dur;
-        if (!Number.isFinite(a) || b == null || !Number.isFinite(b) || b <= a) { ok = false; break; }
-        total += Math.min(b, dur ?? b) - a;
-      }
-      sum.textContent = (many ? `구간 ${segs.length}개를 위에서부터 순서대로 이어 붙여요. 구간이 2개 이상이면 항상 정확하게 잘라요.` : '1:30 또는 90 처럼 입력해요. 끝을 비우면 파일 끝까지예요. 기본은 빠르게 자르는 방식이라 앞뒤로 1~2초 차이가 날 수 있어요.')
+      let total = 0, ok = true, bad = '';
+      segs.forEach((g, i) => {
+        const sv = toSec(g.s.value), ev = toSec(g.e.value);
+        const a = sv ?? 0, b = ev ?? dur;
+        const typo = Number.isNaN(sv) || Number.isNaN(ev) || (sv != null && sv < 0) || (ev != null && ev < 0);
+        const reversed = !typo && ev != null && ev <= a;
+        const past = !typo && dur != null && a >= dur;
+        g.s.setAttribute('aria-invalid', String(typo || reversed || past)); g.e.setAttribute('aria-invalid', String(typo || reversed));
+        if (!bad) bad = typo ? `${i + 1}번째 구간에 시간이 아닌 글자가 있어요. 1:30 또는 90 처럼 숫자로 넣어 주세요.`
+          : reversed ? `${i + 1}번째 구간은 끝이 시작보다 앞이거나 같아요. 끝을 시작보다 크게 해 주세요.`
+            : past ? `${i + 1}번째 구간의 시작이 파일 길이(${fmt(dur)})보다 뒤예요.` : '';
+        if (typo || reversed || past || b == null || !Number.isFinite(b) || !Number.isFinite(a)) ok = false;
+        else total += Math.min(b, dur ?? b) - a;
+      });
+      sum.classList.toggle('err', !!bad);
+      sum.textContent = bad || (many ? `구간 ${segs.length}개를 위에서부터 순서대로 이어 붙여요. 구간이 2개 이상이면 항상 정확하게 잘라요.` : '1:30 또는 90 처럼 입력해요. 끝을 비우면 파일 끝까지예요. 기본은 빠르게 자르는 방식이라 앞뒤로 1~2초 차이가 날 수 있어요.')
         + (ok && total > 0 ? ` 결과 길이 약 ${fmt(total)}` : '');
     };
     const render = (focus) => {
@@ -479,8 +495,8 @@ function buildOpts(e) {
     state.onFilesInfo = update;
     set(() => ({ segments: segs.map((g) => ({ start: g.s.value, end: g.e.value })), precise: segs.length === 1 && precise.checked }));
   } else if (k === 'vidgif') {
-    const w = seg([[320, '작게'], [480, '보통'], [720, '크게']], 480, null, '크기');
-    const fps = seg([[10, '10fps'], [15, '15fps']], 10, null, '부드러움');
+    const w = seg([[320, '작게'], [480, '보통'], [720, '크게']], 480, null, '크기', true);
+    const fps = seg([[10, '10fps'], [15, '15fps']], 10, null, '부드러움', true);
     const start = textIn('0:00', '', 'sm', '시작 시간'), len = textIn('15', '15', 'sm', '길이(초)');
     optsEl.append(row('크기', w.el), row('부드러움', fps.el), row('시작', start), row('길이(초)', len));
     set(() => ({ width: w.get(), fps: fps.get(), start: start.value, len: len.value }));
@@ -720,7 +736,8 @@ function addFiles(fl) {
   const incoming = [...fl].filter((f) => !f.name.startsWith('.'));
   if (!incoming.length) return;
   let restarted = 0;
-  if (state.done) { restarted = state.files.length; state.files.forEach(forget); state.files = []; dropGrid(); } // 변환이 끝난 뒤 새 파일을 올리면 새로 시작
+  const usable = fixed ? incoming.filter((f) => inputsOf(fixed).includes(normExt(f.name))) : incoming; // 이 도구가 받는 파일이 하나도 없으면 목록을 건드리지 않는다
+  if (state.done && usable.length) { restarted = state.files.length; state.files.forEach(forget); state.files = []; dropGrid(); } // 변환이 끝난 뒤 새 파일을 올리면 새로 시작
   const same = (a, b) => a === b || (a.name === b.name && a.size === b.size && a.lastModified === b.lastModified);
   const fresh = incoming.filter((f) => !state.files.some((x) => same(x, f)));
   const dup = incoming.length - fresh.length;
@@ -787,7 +804,7 @@ if (textBox) textBox.addEventListener('input', () => { state.text = textBox.valu
 const pasteBox = $('details.paste');
 pasteBox?.addEventListener('toggle', () => { if (pasteBox.open) textBox?.focus(); });
 for (const ev of ['input', 'change']) optsEl.addEventListener(ev, () => { invalidate(true); renderPreview(); });
-optsEl.addEventListener('click', (e) => { if (e.target.closest('button') && !e.target.closest('.pgrid')) { invalidate(true); renderPreview(); } });
+optsEl.addEventListener('click', (e) => { if (e.target.closest('button') && !e.target.closest('.pgrid, .segb')) { invalidate(true); renderPreview(); } });
 
 function setBusy(b) {
   state.busy = b;
@@ -832,6 +849,8 @@ if (job) {
     if (jobPhase === 'work' || jobPhase === 'zip') { e.preventDefault(); if (J.ask.hidden) J.cancel.click(); }
     else jobPhase = 'idle';
   });
+  // 브라우저에 따라 Esc 를 두 번 누르면 cancel 없이 닫히기도 한다. 작업 중이면 창을 다시 연다.
+  job.addEventListener('close', () => { if (jobPhase === 'work' || jobPhase === 'zip') { job.showModal(); if (J.ask.hidden) J.cancel.click(); } });
 }
 
 goBtn.addEventListener('click', async () => {
@@ -910,6 +929,12 @@ function nameRow(o, label) {
 function finalNames(rowsIn) {
   return uniqueNames(rowsIn.map((r) => safeBase(r.input.value, safeBase(r.base, 'file')) + r.ext));
 }
+// 저장이 실패하면 저장 창 안에 붉은 안내를 띄운다 (창을 닫지 않아 다시 시도할 수 있다)
+function saveFail(err, extra = '') {
+  let p = J.save.querySelector('.savefail');
+  if (!p) { p = el('p', { class: 'ohint err savefail', role: 'alert' }); J.save.firstElementChild?.append(p); }
+  p.textContent = `저장하지 못했어요. ${extra} 다시 눌러 보시고, 계속 안 되면 다른 브라우저를 써 주세요.`.replace(/\s+/g, ' ');
+}
 function openSave(idxs) {
   const items = idxs.map((i) => state.results[i]);
   if (!items.length) { closeJob(); return; }
@@ -932,7 +957,8 @@ function openSave(idxs) {
       saveBtn.disabled = true;
       const [name] = finalNames([r]);
       o.name = name; renderResultNames();
-      try { await saveBlob(o.blob, name); } finally { saveBtn.disabled = false; }
+      try { await saveBlob(o.blob, name); } catch (err) { console.error(err); saveFail(err); saveBtn.disabled = false; return; }
+      saveBtn.disabled = false;
       done(IN_ARTIFACT ? `${name} 저장을 요청했어요.` : `저장을 시작했어요. 브라우저 다운로드에서 ${name} 을(를) 확인해 주세요.`);
     });
     J.save.replaceChildren(form);
@@ -979,7 +1005,7 @@ function openSave(idxs) {
     renderResultNames();
     allBtn.disabled = zipBtn.disabled = true;
     for (let k = 0; k < items.length; k++) {
-      await saveBlob(items[k].blob, items[k].name);
+      try { await saveBlob(items[k].blob, items[k].name); } catch (err) { console.error(err); saveFail(err, `${k}개는 저장을 시작했고, ${items[k].name} 부터 실패했어요.`); allBtn.disabled = zipBtn.disabled = false; return; }
       if (!saver) await new Promise((r) => setTimeout(r, 350)); // 한꺼번에 넘기면 브라우저가 막는 경우가 많다
     }
     done(`${items.length}개 파일 저장을 시작했어요. 브라우저 다운로드에서 확인해 주세요. 브라우저가 "여러 파일 다운로드"를 막았다면 허용하거나 ZIP으로 저장해 주세요.`);
@@ -1139,11 +1165,13 @@ if (pp) {
       ...groups.map(([g, xs]) => el('section', { class: 'fmtgrp' }, el('h3', {}, g),
         el('div', { class: 'fmtlist' }, ...xs.map((x) => el('button', {
           type: 'button', class: 'fmtopt' + (sel[side] === x ? ' on' : ''), 'aria-pressed': String(sel[side] === x),
-          onclick: () => { sel[side] = x; picked = true; dlg.close(); render(); (side === 'from' && !sel.to ? toBtn : goPP.disabled ? fromBtn : goPP).focus(); },
+          onclick: () => { sel[side] = x; picked = true; dlg.close(); render(); (side === 'from' && !sel.to ? toBtn : goPP.disabled ? fromBtn : goPP).focus({ preventScroll: true }); },
         }, label(x)))))));
-    dlg.onclose = () => { if (!picked) (side === 'from' ? fromBtn : toBtn).focus(); };
+    const y0 = scrollY; // 닫을 때 브라우저가 초점을 되돌리며 화면을 조금 밀 수 있어서 원래 위치로 돌려 놓는다
+    dlg.onclose = () => { if (!picked) (side === 'from' ? fromBtn : toBtn).focus({ preventScroll: true }); const back = () => scrollTo({ top: y0, behavior: 'instant' }); back(); requestAnimationFrame(back); setTimeout(back, 120); };
     dlg.showModal();
-    (dlg.querySelector('.fmtopt.on') || dlg.querySelector('.fmtopt'))?.focus();
+    scrollTo({ top: y0, behavior: 'instant' }); // 열 때 브라우저가 첫 버튼으로 초점을 옮기며 뒤 화면을 밀지 않게
+    (dlg.querySelector('.fmtopt.on') || dlg.querySelector('.fmtopt'))?.focus({ preventScroll: true });
   };
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
   fromBtn.addEventListener('click', () => openPicker('from'));

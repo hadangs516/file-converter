@@ -105,7 +105,7 @@ test('홈: 파일 선택이 광고보다 먼저, 형식 고르기·부가 기능
   });
   ok(r.dzTop < r.firstAd, `파일 선택(${r.dzTop})이 첫 광고(${r.firstAd})보다 아래`);
   ok(r.pp, '형식 고르기 없음'); ok(r.extras >= 8, `부가 기능 ${r.extras}개`);
-  ok(!r.allOpen && r.allN === 120, `모든 기능 open=${r.allOpen} n=${r.allN}`);
+  ok(!r.allOpen && r.allN === 126, `모든 기능 open=${r.allOpen} n=${r.allN}`);
   ok(r.labels[0] === 'HEIC → JPG' && r.labels.includes('MP4 → MP3') && r.labels.includes('이미지 → PDF'), `A → B 표기: ${r.labels.slice(0, 3)}`);
   ok(!r.labels.some((t) => /^\S+ \S+ 변환$/.test(t)), `"변환" 글자가 남음: ${r.labels.filter((t) => /변환$/.test(t))}`);
   ok(r.labels.includes('동영상 컷 편집') && r.labels.includes('PDF 합치기'), '다른 도구 이름이 바뀜');
@@ -789,6 +789,93 @@ test('회귀: 여러 시트 엑셀은 시트마다 CSV / 움직이는 GIF 안내
   await page.fill('#textbox', Array.from({ length: 200 }, (_, i) => `${i + 1}번째 줄입니다.`).join('\n'));
   r = await go(page); ok(r.saving, r.msg);
   ok((await pdfSizes((await saveOne(page)).file)).length >= 3, '여러 쪽 아님');
+}, { all: true });
+
+// 흑백·회전 (사진 회전·좌우 반전은 갤러리 기본 기능이라 넣지 않음)
+test('흑백: 색이 회색이 되고 PNG는 PNG로 저장됨 / 사진 회전·반전 도구는 없음', async (page) => {
+  await open(page, 'image-grayscale'); await add(page, ['wide-yellow.png']);
+  const r = await go(page); ok(r.saving, r.msg);
+  const o = await saveOne(page);
+  ok(/\.png$/.test(o.name), `저장 이름 확장자: ${o.name}`);
+  const [R, G, B] = pixel(o.file, 20, 20);
+  ok(Math.max(R, G, B) - Math.min(R, G, B) <= 3 && R > 150, `회색이 아님: ${[R, G, B]}`);
+  eq(dims(o.file), [200, 50], '크기 그대로');
+  const res = await page.goto(BASE + 'image-rotate-right/'); ok(res.status() === 404, '사진 회전 페이지가 남아 있음');
+}, { timeout: 120000 });
+
+test('PDF 회전: 쪽마다 +90도·왼쪽(270)·180도, 업로드 추천에 3개 모두 보임', async (page) => {
+  await open(page, 'pdf-rotate-right'); await add(page, ['three.pdf']);
+  let r = await go(page); ok(r.saving, r.msg);
+  eq(await pdfSizes((await saveOne(page)).file), ['300x400@90', '400x300@90', '350x350@90'], '오른쪽 90도');
+  await open(page, 'pdf-rotate-left'); await add(page, ['three.pdf']);
+  r = await go(page); ok(r.saving, r.msg);
+  eq((await pdfSizes((await saveOne(page)).file))[0], '300x400@270', '왼쪽 90도');
+  await open(page, 'pdf-rotate-180'); await add(page, ['three.pdf']);
+  r = await go(page); ok(r.saving, r.msg);
+  eq((await pdfSizes((await saveOne(page)).file))[0], '300x400@180', '180도');
+  await open(page); await add(page, ['three.pdf']);
+  const chips = await page.$$eval('#targets .chip', (xs) => xs.map((x) => x.textContent));
+  ok(['오른쪽 회전', '왼쪽 회전', '180도 회전'].every((t) => chips.includes(t)), `추천 칩: ${chips}`);
+}, { all: true, timeout: 120000 });
+
+test('영상 회전: 오른쪽·왼쪽으로 돌리면 가로세로가 바뀜 / 추천에 2개 모두 보임', async (page) => {
+  const [w, h] = dims(fx('clip2s.mp4'));
+  await open(page, 'video-rotate-right'); await add(page, ['clip2s.mp4']);
+  let r = await go(page, 240000); ok(r.saving, r.msg);
+  eq(dims((await saveOne(page)).file), [h, w], '오른쪽 회전 크기');
+  await open(page, 'video-rotate-left'); await add(page, ['clip2s.mp4']);
+  r = await go(page, 240000); ok(r.saving, r.msg);
+  eq(dims((await saveOne(page)).file), [h, w], '왼쪽 회전 크기');
+  await open(page); await add(page, ['clip2s.mp4']);
+  const chips = await page.$$eval('#targets .chip', (xs) => xs.map((x) => x.textContent));
+  ok(['오른쪽 회전', '왼쪽 회전'].every((t) => chips.includes(t)), `추천 칩: ${chips}`);
+}, { timeout: 300000 });
+
+test('UI-10 컷 편집: 끝이 시작보다 앞이거나 글자가 들어가면 빨간 안내', async (page) => {
+  await open(page, 'video-trim'); await add(page, ['clip2s.mp4']);
+  await page.fill('#opts .segs', '1:00'); await page.fill('#opts .sege', '0:30');
+  await page.waitForFunction(() => document.querySelector('#opts .ohint.err')?.textContent.includes('끝이 시작보다'));
+  await page.fill('#opts .sege', 'abc');
+  await page.waitForFunction(() => document.querySelector('#opts .ohint.err')?.textContent.includes('숫자'));
+  await page.fill('#opts .segs', '0'); await page.fill('#opts .sege', '1');
+  await page.waitForFunction(() => !document.querySelector('#opts .ohint.err'));
+}, { timeout: 120000 });
+
+test('UI-11·UI-06·UI-01: 워터마크 이미지 빼기 / 같은 옵션을 다시 눌러도 결과 유지 / 끝난 뒤 지원 안 하는 파일은 목록을 안 지움', async (page) => {
+  await open(page, 'pdf-watermark'); await add(page, ['one.pdf']);
+  await page.setInputFiles('#opts input[type=file]', fx('a-red.png'));
+  await page.waitForSelector('#opts button.xtxt:not([hidden])');
+  ok(await page.isDisabled('#opts input.tin'), '이미지를 넣으면 글자 칸이 꺼져야 함');
+  await page.click('#opts button.xtxt');
+  ok(!(await page.isDisabled('#opts input.tin')), '이미지를 빼면 글자 칸이 켜져야 함');
+  let r = await go(page); ok(r.saving, r.msg);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#job').open);
+  const before = await page.$$eval('#results li', (xs) => xs.length);
+  await page.click('#opts .seg:first-of-type .segb.on'); // 이미 선택된 옵션을 다시 누름
+  eq(await page.$$eval('#results li', (xs) => xs.length), before, '같은 값을 눌렀는데 결과가 지워짐');
+  await add(page, ['a-red.png']); // 이 도구가 받지 않는 파일
+  eq(await fileNames(page), ['one.pdf'], '지원 안 하는 파일 때문에 목록이 지워짐');
+}, { timeout: 120000 });
+
+test('형식 고르기 팝업: 열려 있는 동안 뒤 화면이 스크롤되지 않고, 닫으면 위치 그대로 (PC·모바일 시트)', async (page) => {
+  for (const vp of [{ width: 1280, height: 700 }, { width: 360, height: 640 }]) {
+    await page.setViewportSize(vp);
+    await open(page);
+    await page.evaluate(() => window.scrollTo(0, 150));
+    await page.click('#ppFrom'); // 버튼이 보이도록 화면이 자동으로 움직일 수 있으니, 팝업이 열린 뒤 위치를 기준으로 한다
+    await page.waitForSelector('dialog[open] .fmtopt');
+    const y0 = await page.evaluate(() => scrollY);
+    ok(y0 > 0, `${vp.width}px: 스크롤할 수 있는 길이가 없음`);
+    await page.mouse.move(vp.width / 2, vp.height / 2);
+    await page.mouse.wheel(0, 600); await page.mouse.wheel(0, 600);
+    await page.waitForTimeout(300);
+    eq(await page.evaluate(() => scrollY), y0, `${vp.width}px: 팝업 위에서 휠을 돌렸는데 뒤 화면이 움직임`);
+    ok(await page.evaluate(() => getComputedStyle(document.documentElement).overflow === 'hidden'), `${vp.width}px: 뒤 화면 스크롤이 잠기지 않음`);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+    eq(await page.evaluate(() => scrollY), y0, `${vp.width}px: 닫은 뒤 스크롤 위치`);
+  }
 }, { all: true });
 
 // 360px
