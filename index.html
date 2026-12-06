@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>무료 파일 변환기 - 이미지·PDF·동영상·오디오 변환 | 모두의 파일 변환기</title>
+<meta name="description" content="이미지·PDF·오디오·영상·문서 변환을 한 곳에서. 파일을 올리거나 텍스트를 붙여넣고 원하는 형식만 고르면 끝. 가입·설치 없이 무료, 파일은 서버로 전송되지 않아요.">
+<link rel="canonical" href="https://hadangs516.github.io/file-converter/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="무료 파일 변환기 - 이미지·PDF·동영상·오디오 변환 | 모두의 파일 변환기">
+<meta property="og:description" content="이미지·PDF·오디오·영상·문서 변환을 한 곳에서. 파일을 올리거나 텍스트를 붙여넣고 원하는 형식만 고르면 끝. 가입·설치 없이 무료, 파일은 서버로 전송되지 않아요.">
+<meta property="og:url" content="https://hadangs516.github.io/file-converter/">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:site_name" content="모두의 파일 변환기">
+<meta property="og:image" content="https://hadangs516.github.io/file-converter/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#2563eb">
+<meta name="fc-feedback" content="https://script.google.com/macros/s/AKfycbzPjh77RZIPmolDdPWcx3LWfNu4DAHzdtdWJuM2kKa4AtnoSVJRHXfdCMDxQ_-4D30PPg/exec">
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./css/style.css">
+<script>(function(){var h=document.documentElement,v='1';try{var m=/[?&]draft=(0|1|clean)/.exec(location.search);if(m){if(m[1]==='clean'){h.dataset.draft='off';h.dataset.clean='1';return}v=m[1];localStorage.setItem('draft',v)}else v=localStorage.getItem('draft')||'1'}catch(e){}h.dataset.draft=v==='0'?'off':'on'})();</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"모두의 파일 변환기","url":"https://hadangs516.github.io/file-converter/","inLanguage":"ko"}</script>
+<script>if(location.protocol==='file:')addEventListener('DOMContentLoaded',function(){var m=document.getElementById('msg');if(m){m.className='msg err';m.textContent='이 파일은 웹 서버로 열어야 동작해요. 폴더의 미리보기 실행.bat 을 더블클릭하세요.';}});</script>
+</head>
+<body data-slug="main">
+<div class="draftbar"><label class="dswitch" title="초안 표시 켜기/끄기"><input type="checkbox" id="draftToggle" checked aria-label="초안 표시 켜기/끄기"><i></i><span class="dlabel">초안 표시</span></label><span class="dmsg">🚧 제작 중인 초안 화면이에요. <b class="y">노란 박스</b>는 정식 오픈 때 사라지고, <b class="b">파란 박스</b>는 광고가 들어갈 자리예요.</span></div>
+<script>(function(){var h=document.documentElement,c=document.getElementById('draftToggle');if(!c)return;c.checked=h.dataset.draft!=='off';c.addEventListener('change',function(){h.dataset.draft=c.checked?'on':'off';try{localStorage.setItem('draft',c.checked?'1':'0')}catch(e){}})})();</script>
+<header class="top">
+<a class="logo" href="./">모두의 파일 변환기</a>
+
+</header>
+<div class="adslot ad-side l" role="note"><b class="atag">광고 자리</b><span class="afmt">사이드 배너</span><span class="asize">세로형 160×600 · PC 화면에서만</span></div><div class="adslot ad-side r" role="note"><b class="atag">광고 자리</b><span class="afmt">사이드 배너</span><span class="asize">세로형 160×600 · PC 화면에서만</span></div>
+<main class="wrap">
+<h1>무료 파일 변환기</h1>
+<p class="sub">파일을 올리고 바꿀 형식만 고르세요. 설치·가입 없이 무료.</p>
+<div class="card">
+<div id="dropzone" tabindex="0" role="button" aria-label="파일 선택">
+<div class="dz-main"><span class="dz-fine">파일을 여기에 끌어다 놓으세요</span><span class="dz-touch">파일을 선택하세요</span></div>
+<div class="dz-sub">또는 클릭해서 선택 · 붙여넣기(Ctrl+V)도 돼요</div>
+<span class="pick">파일 선택</span>
+<ul class="files" id="files"></ul>
+</div>
+<input type="file" id="file" hidden multiple >
+<p class="privacy"><b><span aria-hidden="true">🔒</span> 파일은 내 기기(브라우저) 안에서만 처리돼요. 서버로 올라가지 않아요.</b><span class="pvnote">오른쪽 아래 ✉ 의견 보내기는 적은 글만 따로 전송돼요.</span></p>
+<details class="paste"><summary>텍스트를 붙여넣어 PDF·이미지로 만들기</summary>
+<textarea id="textbox" placeholder="여기에 텍스트를 붙여넣으세요" aria-label="텍스트 입력"></textarea></details>
+<div id="targets"></div>
+<div id="opts"></div>
+<button id="go" type="button" disabled>변환하기</button>
+<p class="msg" id="msg" role="status" aria-live="polite"></p>
+<ul class="results" id="results"></ul>
+</div>
+<dialog id="job" class="modal" aria-labelledby="jobTitle">
+<div class="mbody">
+<h2 id="jobTitle">변환 중</h2>
+<div id="jobWork">
+<p id="jobMsg" class="jobmsg" role="status" aria-live="polite"></p>
+<div id="jobBar" class="jobbar indet" role="progressbar" aria-label="진행률" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+<p class="jobwarn">화면을 끄거나 다른 앱으로 이동하면 작업이 멈출 수 있어요.</p>
+<div id="jobAsk" class="jobask" hidden><p>작업을 취소할까요? 지금까지 만든 결과는 버리고, 올린 파일·옵션·순서는 그대로 남아요.</p>
+<div class="mbtns"><button type="button" id="jobKeep" class="mb2">계속 진행</button><button type="button" id="jobStop" class="mb1 danger">작업 취소</button></div></div>
+<button type="button" id="jobCancel" class="mb2 jobcancel">취소</button>
+</div>
+<div id="jobSave" hidden></div>
+</div>
+<div class="jobad"><div class="adslot ad-banner mini" role="note"><b class="atag">광고 자리</b><span class="afmt">배너 광고</span><span class="asize">가로형 · PC 728×90 / 모바일 320×100</span></div></div>
+</dialog>
+<section class="card pairpick" id="pairpick" aria-labelledby="ppH">
+<h2 id="ppH">파일 없이 형식부터 고르기</h2>
+<div class="pprow">
+<div class="ppslot"><span class="pplbl" aria-hidden="true">변환 전</span><span class="ppbox"><button type="button" class="ppbtn" id="ppFrom" aria-haspopup="dialog">형식 선택</button><button type="button" class="ppx" id="ppFromX" aria-label="변환 전 형식 지우기" hidden>×</button></span></div>
+<span class="pparr" aria-hidden="true">→</span>
+<div class="ppslot"><span class="pplbl" aria-hidden="true">변환 후</span><span class="ppbox"><button type="button" class="ppbtn" id="ppTo" aria-haspopup="dialog">형식 선택</button><button type="button" class="ppx" id="ppToX" aria-label="변환 후 형식 지우기" hidden>×</button></span></div>
+</div>
+<p class="ppmsg" id="ppMsg" role="status" aria-live="polite"></p>
+<div class="ppacts"><button type="button" id="ppGo" class="ppgo" disabled>이 형식으로 변환하기</button><button type="button" id="ppReset" class="linkbtn" hidden>전체 초기화</button></div>
+</section>
+<section class="info extras" aria-labelledby="xH"><h2 id="xH">부가 기능</h2>
+<p class="ohint">용량 줄이기·크기 조절·이어붙이기·PDF 합치기/쪽 편집·자르기·한글 깨짐 고치기처럼 형식만 골라서는 찾기 어려운 도구예요.</p>
+<div class="xgrp"><h3 class="gt">이미지</h3><div class="grid"><a href="./image-compress/">용량 줄이기</a><a href="./image-resize/">크기 조절</a><a href="./exif-remove/">위치정보 지우기</a><a href="./image-merge/">이어붙이기</a><a href="./image-grayscale/">흑백으로</a></div></div>
+<div class="xgrp"><h3 class="gt">PDF</h3><div class="grid"><a href="./pdf-merge/">합치기</a><a href="./pdf-split/">나누기</a><a href="./pdf-organize/">페이지 정리</a><a href="./pdf-delete-pages/">PDF 페이지 삭제</a><a href="./pdf-extract-pages/">PDF 페이지 추출</a><a href="./pdf-compress/">용량 줄이기</a><a href="./pdf-rotate-right/">오른쪽 회전</a><a href="./pdf-rotate-left/">왼쪽 회전</a><a href="./pdf-rotate-180/">180도 회전</a><a href="./pdf-page-numbers/">페이지 번호</a><a href="./pdf-watermark/">워터마크</a></div></div>
+<div class="xgrp"><h3 class="gt">오디오</h3><div class="grid"><a href="./audio-trim/">자르기</a></div></div>
+<div class="xgrp"><h3 class="gt">영상</h3><div class="grid"><a href="./video-compress/">용량 줄이기</a><a href="./video-trim/">컷 편집</a><a href="./video-mute/">소리 없애기</a><a href="./video-rotate-right/">오른쪽 회전</a><a href="./video-rotate-left/">왼쪽 회전</a></div></div>
+<div class="xgrp"><h3 class="gt">문서</h3><div class="grid"><a href="./txt-encoding-fix/">한글 깨짐 고치기</a></div></div>
+
+</section>
+<div class="adslot ad-banner" role="note"><b class="atag">광고 자리</b><span class="afmt">배너 광고</span><span class="asize">가로형 · PC 728×90 / 모바일 320×100</span></div>
+<div class="draft"><b class="dtag">초안</b>지금은 임시 주소(GitHub Pages)에서 보는 초안이에요. 도메인을 연결하면 주소가 바뀌고, 그때까지는 검색에 나오지 않게 막아 두었어요(noindex).</div>
+<div class="adslot ad-video" role="note"><b class="atag">광고 자리</b><span class="afmt">영상 광고</span><span class="asize">16:9 · 소리 없이 자동 재생되는 형태</span></div>
+<noscript><p class="msg err">이 도구는 자바스크립트가 켜져 있어야 사용할 수 있어요.</p></noscript>
+<div class="adslot ad-native" role="note"><b class="atag">광고 자리</b><span class="afmt">본문 광고</span><span class="asize">반응형 디스플레이 · 글 사이에 들어감</span></div>
+<details class="info allfeat"><summary>모든 기능 모아보기 <span class="fs">(126개)</span></summary>
+<h3 class="gt">이미지</h3><div class="grid"><a href="./heic-to-jpg/" title="HEIC JPG 변환">HEIC → JPG</a>
+<a href="./heic-to-png/" title="HEIC PNG 변환">HEIC → PNG</a>
+<a href="./heic-to-webp/" title="HEIC WebP 변환">HEIC → WebP</a>
+<a href="./jpg-to-png/" title="JPG PNG 변환">JPG → PNG</a>
+<a href="./jpg-to-webp/" title="JPG WebP 변환">JPG → WebP</a>
+<a href="./png-to-jpg/" title="PNG JPG 변환">PNG → JPG</a>
+<a href="./png-to-webp/" title="PNG WebP 변환">PNG → WebP</a>
+<a href="./webp-to-jpg/" title="WebP JPG 변환">WebP → JPG</a>
+<a href="./webp-to-png/" title="WebP PNG 변환">WebP → PNG</a>
+<a href="./avif-to-jpg/" title="AVIF JPG 변환">AVIF → JPG</a>
+<a href="./avif-to-png/" title="AVIF PNG 변환">AVIF → PNG</a>
+<a href="./avif-to-webp/" title="AVIF WebP 변환">AVIF → WebP</a>
+<a href="./gif-to-jpg/" title="GIF JPG 변환">GIF → JPG</a>
+<a href="./gif-to-png/" title="GIF PNG 변환">GIF → PNG</a>
+<a href="./gif-to-webp/" title="GIF WebP 변환">GIF → WebP</a>
+<a href="./bmp-to-jpg/" title="BMP JPG 변환">BMP → JPG</a>
+<a href="./bmp-to-png/" title="BMP PNG 변환">BMP → PNG</a>
+<a href="./bmp-to-webp/" title="BMP WebP 변환">BMP → WebP</a>
+<a href="./tiff-to-jpg/" title="TIFF JPG 변환">TIFF → JPG</a>
+<a href="./tiff-to-png/" title="TIFF PNG 변환">TIFF → PNG</a>
+<a href="./tiff-to-webp/" title="TIFF WebP 변환">TIFF → WebP</a>
+<a href="./svg-to-jpg/" title="SVG JPG 변환">SVG → JPG</a>
+<a href="./svg-to-png/" title="SVG PNG 변환">SVG → PNG</a>
+<a href="./svg-to-webp/" title="SVG WebP 변환">SVG → WebP</a>
+<a href="./image-compress/" title="이미지 용량 줄이기 (사진 압축)">이미지 용량 줄이기 (사진 압축)</a>
+<a href="./image-resize/" title="이미지 크기 조절">이미지 크기 조절</a>
+<a href="./image-compress-100kb/" title="사진·이미지 용량 100KB 이하로 줄이기">사진·이미지 용량 100KB 이하로 줄이기</a>
+<a href="./image-compress-200kb/" title="사진·이미지 용량 200KB 이하로 줄이기">사진·이미지 용량 200KB 이하로 줄이기</a>
+<a href="./image-compress-500kb/" title="사진·이미지 용량 500KB 이하로 줄이기">사진·이미지 용량 500KB 이하로 줄이기</a>
+<a href="./image-compress-1mb/" title="사진·이미지 용량 1MB 이하로 줄이기">사진·이미지 용량 1MB 이하로 줄이기</a>
+<a href="./exif-remove/" title="사진 위치정보(EXIF) 지우기">사진 위치정보(EXIF) 지우기</a>
+<a href="./image-merge/" title="이미지 이어붙이기">이미지 이어붙이기</a>
+<a href="./image-grayscale/" title="사진 흑백으로 바꾸기">사진 흑백으로 바꾸기</a>
+<a href="./png-to-ico/" title="PNG ICO 변환">PNG → ICO</a>
+<a href="./jpg-to-ico/" title="JPG ICO 변환">JPG → ICO</a>
+<a href="./svg-to-ico/" title="SVG ICO 변환">SVG → ICO</a></div>
+<h3 class="gt">PDF</h3><div class="grid"><a href="./jpg-to-pdf/" title="JPG PDF 변환">JPG → PDF</a>
+<a href="./png-to-pdf/" title="PNG PDF 변환">PNG → PDF</a>
+<a href="./webp-to-pdf/" title="WebP PDF 변환">WebP → PDF</a>
+<a href="./heic-to-pdf/" title="HEIC PDF 변환">HEIC → PDF</a>
+<a href="./image-to-pdf/" title="이미지 PDF 변환">이미지 → PDF</a>
+<a href="./pdf-to-jpg/" title="PDF JPG 변환">PDF → JPG</a>
+<a href="./pdf-to-png/" title="PDF PNG 변환">PDF → PNG</a>
+<a href="./pdf-merge/" title="PDF 합치기">PDF 합치기</a>
+<a href="./pdf-split/" title="PDF 나누기">PDF 나누기</a>
+<a href="./pdf-organize/" title="PDF 페이지 정리">PDF 페이지 정리</a>
+<a href="./pdf-delete-pages/" title="PDF 페이지 삭제">PDF 페이지 삭제</a>
+<a href="./pdf-extract-pages/" title="PDF 페이지 추출">PDF 페이지 추출</a>
+<a href="./pdf-to-txt/" title="PDF 텍스트 추출 (TXT 변환)">PDF 텍스트 추출 (TXT 변환)</a>
+<a href="./pdf-compress/" title="PDF 용량 줄이기 (압축)">PDF 용량 줄이기 (압축)</a>
+<a href="./pdf-rotate-right/" title="PDF 회전 (오른쪽 90도)">PDF 회전 (오른쪽 90도)</a>
+<a href="./pdf-rotate-left/" title="PDF 회전 (왼쪽 90도)">PDF 회전 (왼쪽 90도)</a>
+<a href="./pdf-rotate-180/" title="PDF 회전 (180도)">PDF 회전 (180도)</a>
+<a href="./pdf-page-numbers/" title="PDF 페이지 번호 넣기">PDF 페이지 번호 넣기</a>
+<a href="./pdf-watermark/" title="PDF 워터마크 넣기">PDF 워터마크 넣기</a></div>
+<h3 class="gt">오디오</h3><div class="grid"><a href="./mp3-to-wav/" title="MP3 WAV 변환">MP3 → WAV</a>
+<a href="./mp3-to-ogg/" title="MP3 OGG 변환">MP3 → OGG</a>
+<a href="./mp3-to-m4a/" title="MP3 M4A 변환">MP3 → M4A</a>
+<a href="./mp3-to-flac/" title="MP3 FLAC 변환">MP3 → FLAC</a>
+<a href="./wav-to-mp3/" title="WAV MP3 변환">WAV → MP3</a>
+<a href="./wav-to-ogg/" title="WAV OGG 변환">WAV → OGG</a>
+<a href="./wav-to-m4a/" title="WAV M4A 변환">WAV → M4A</a>
+<a href="./wav-to-flac/" title="WAV FLAC 변환">WAV → FLAC</a>
+<a href="./ogg-to-mp3/" title="OGG MP3 변환">OGG → MP3</a>
+<a href="./ogg-to-wav/" title="OGG WAV 변환">OGG → WAV</a>
+<a href="./ogg-to-m4a/" title="OGG M4A 변환">OGG → M4A</a>
+<a href="./ogg-to-flac/" title="OGG FLAC 변환">OGG → FLAC</a>
+<a href="./m4a-to-mp3/" title="M4A MP3 변환">M4A → MP3</a>
+<a href="./m4a-to-wav/" title="M4A WAV 변환">M4A → WAV</a>
+<a href="./m4a-to-ogg/" title="M4A OGG 변환">M4A → OGG</a>
+<a href="./m4a-to-flac/" title="M4A FLAC 변환">M4A → FLAC</a>
+<a href="./flac-to-mp3/" title="FLAC MP3 변환">FLAC → MP3</a>
+<a href="./flac-to-wav/" title="FLAC WAV 변환">FLAC → WAV</a>
+<a href="./flac-to-ogg/" title="FLAC OGG 변환">FLAC → OGG</a>
+<a href="./flac-to-m4a/" title="FLAC M4A 변환">FLAC → M4A</a>
+<a href="./aac-to-mp3/" title="AAC MP3 변환">AAC → MP3</a>
+<a href="./aac-to-wav/" title="AAC WAV 변환">AAC → WAV</a>
+<a href="./aac-to-ogg/" title="AAC OGG 변환">AAC → OGG</a>
+<a href="./aac-to-m4a/" title="AAC M4A 변환">AAC → M4A</a>
+<a href="./aac-to-flac/" title="AAC FLAC 변환">AAC → FLAC</a>
+<a href="./wma-to-mp3/" title="WMA MP3 변환">WMA → MP3</a>
+<a href="./audio-trim/" title="오디오 자르기">오디오 자르기</a></div>
+<h3 class="gt">영상</h3><div class="grid"><a href="./mp4-to-mp3/" title="MP4 MP3 변환">MP4 → MP3</a>
+<a href="./mov-to-mp3/" title="MOV MP3 변환">MOV → MP3</a>
+<a href="./mkv-to-mp3/" title="MKV MP3 변환">MKV → MP3</a>
+<a href="./webm-to-mp3/" title="WebM MP3 변환">WebM → MP3</a>
+<a href="./avi-to-mp3/" title="AVI MP3 변환">AVI → MP3</a>
+<a href="./mp4-to-m4a/" title="MP4 M4A 변환">MP4 → M4A</a>
+<a href="./mov-to-m4a/" title="MOV M4A 변환">MOV → M4A</a>
+<a href="./mp4-to-wav/" title="MP4 WAV 변환">MP4 → WAV</a>
+<a href="./mov-to-mp4/" title="MOV MP4 변환">MOV → MP4</a>
+<a href="./avi-to-mp4/" title="AVI MP4 변환">AVI → MP4</a>
+<a href="./mkv-to-mp4/" title="MKV MP4 변환">MKV → MP4</a>
+<a href="./webm-to-mp4/" title="WebM MP4 변환">WebM → MP4</a>
+<a href="./wmv-to-mp4/" title="WMV MP4 변환">WMV → MP4</a>
+<a href="./flv-to-mp4/" title="FLV MP4 변환">FLV → MP4</a>
+<a href="./mp4-to-webm/" title="MP4 WebM 변환">MP4 → WebM</a>
+<a href="./mp4-to-mov/" title="MP4 MOV 변환">MP4 → MOV</a>
+<a href="./mp4-to-mkv/" title="MP4 MKV 변환">MP4 → MKV</a>
+<a href="./mp4-to-avi/" title="MP4 AVI 변환">MP4 → AVI</a>
+<a href="./gif-to-mp4/" title="GIF MP4 변환">GIF → MP4</a>
+<a href="./mp4-to-gif/" title="MP4 GIF 변환">MP4 → GIF</a>
+<a href="./mov-to-gif/" title="MOV GIF 변환">MOV → GIF</a>
+<a href="./webm-to-gif/" title="WebM GIF 변환">WebM → GIF</a>
+<a href="./video-compress/" title="동영상 용량 줄이기">동영상 용량 줄이기</a>
+<a href="./video-trim/" title="동영상 컷 편집">동영상 컷 편집</a>
+<a href="./video-mute/" title="동영상 소리 없애기">동영상 소리 없애기</a>
+<a href="./video-rotate-right/" title="동영상 회전 (오른쪽 90도)">동영상 회전 (오른쪽 90도)</a>
+<a href="./video-rotate-left/" title="동영상 회전 (왼쪽 90도)">동영상 회전 (왼쪽 90도)</a></div>
+<h3 class="gt">문서</h3><div class="grid"><a href="./csv-to-json/" title="CSV JSON 변환">CSV → JSON</a>
+<a href="./json-to-csv/" title="JSON CSV 변환">JSON → CSV</a>
+<a href="./csv-to-xlsx/" title="CSV Excel(XLSX) 변환">CSV → Excel(XLSX)</a>
+<a href="./xlsx-to-csv/" title="Excel(XLSX) CSV 변환">Excel(XLSX) → CSV</a>
+<a href="./xlsx-to-json/" title="Excel(XLSX) JSON 변환">Excel(XLSX) → JSON</a>
+<a href="./json-to-xlsx/" title="JSON Excel(XLSX) 변환">JSON → Excel(XLSX)</a>
+<a href="./xls-to-xlsx/" title="Excel(XLS) Excel(XLSX) 변환">Excel(XLS) → Excel(XLSX)</a>
+<a href="./xls-to-csv/" title="Excel(XLS) CSV 변환">Excel(XLS) → CSV</a>
+<a href="./xlsx-to-html/" title="Excel(XLSX) HTML 변환">Excel(XLSX) → HTML</a>
+<a href="./csv-to-html/" title="CSV HTML 변환">CSV → HTML</a>
+<a href="./docx-to-txt/" title="Word(DOCX) 텍스트(TXT) 변환">Word(DOCX) → 텍스트(TXT)</a>
+<a href="./docx-to-html/" title="Word(DOCX) HTML 변환">Word(DOCX) → HTML</a>
+<a href="./hwpx-to-txt/" title="한글(HWPX) 텍스트(TXT) 변환">한글(HWPX) → 텍스트(TXT)</a>
+<a href="./txt-encoding-fix/" title="텍스트·CSV 한글 깨짐 고치기">텍스트·CSV 한글 깨짐 고치기</a></div>
+<h3 class="gt">텍스트</h3><div class="grid"><a href="./text-to-pdf/" title="텍스트를 PDF로 만들기">텍스트를 PDF로 만들기</a>
+<a href="./text-to-png/" title="텍스트를 PNG 이미지로 만들기">텍스트를 PNG 이미지로 만들기</a>
+<a href="./text-to-jpg/" title="텍스트를 JPG 이미지로 만들기">텍스트를 JPG 이미지로 만들기</a></div>
+</details>
+</main>
+<footer>
+<a href="./about/">소개</a><a href="./privacy/">개인정보처리방침</a>
+<div style="margin-top:8px">© 모두의 파일 변환기</div>
+<div class="draft"><b class="dtag">초안</b>문의 메일·사업자 정보 자리 — 도메인 메일을 만들면 여기에 표시돼요</div>
+</footer>
+<script type="module" src="./js/ui.js"></script>
+<script type="module" src="./js/feedback.js"></script>
+</body>
+</html>
